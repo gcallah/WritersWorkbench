@@ -245,3 +245,5 @@ master
 
 In the future, remember that we have to do both SSH config and an eval if we use
 a non-default key name.
+Also you must set an API_TOKEN from the PA account interface and put it in your
+.bashrc because ssh sessions don't pick it up otherwise.
