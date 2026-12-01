@@ -240,3 +240,8 @@ whether an author has already submitted each item.
 See [project requirement settings](docs/project_requirements.md) for API fields,
 compatibility notes and integration instructions.
 master
+
+### Deploying to PA
+
+In the future, remember that we have to do both SSH config and an eval if we use
+a non-default key name.
