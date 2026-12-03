@@ -247,3 +247,20 @@ In the future, remember that we have to do both SSH config and an eval if we use
 a non-default key name.
 Also you must set an API_TOKEN from the PA account interface and put it in your
 .bashrc because ssh sessions don't pick it up otherwise.
+
+### Submission progress dashboard
+
+Open **Progress** next to an edited volume or journal issue, or visit
+`/web/projects/<project-code>/progress` using the shared editor login.
+The dashboard counts each author's main submission plus the supporting
+materials currently selected in **Edit requirements**. Optional materials,
+referee reports, and the project-level table of contents are excluded from
+these per-author totals. Received means saved, not reviewed or approved.
+
+**Show missing items only** hides authors who have submitted everything and
+shows links for the outstanding items. The project summary always counts all
+authors, even while filtered. Each item links to the existing material editor.
+An empty project shows an invitation to add authors, not 100% completion.
+Totals come from current `People` / `PersonProject` records and requirements;
+there is no separate dashboard table or migration. Changing requirements or
+author links changes the totals without deleting manuscripts.

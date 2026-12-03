@@ -1,0 +1,51 @@
+{% extends "web/base.html" %}
+{% block title %}Progress for {{ project.name }}{% endblock %}
+{% block content %}
+  <p><a href="{{ url_for('web.project_list') }}">&larr; Back to projects</a></p>
+  <h1>{{ project.name }}: submission progress</h1>
+  <section class="panel wide" aria-label="Project totals">
+    <h2>{{ summary.received }} of {{ summary.total }} required items received</h2>
+    {% if summary.author_count %}
+      <progress value="{{ summary.received }}" max="{{ summary.total }}" aria-label="Required items received"></progress>
+      <p>{{ summary.percent }}% received. {{ summary.complete_authors }} of {{ summary.author_count }} authors have submitted everything required.</p>
+    {% endif %}
+    <p class="hint">Each author must submit their chapter or paper, plus the supporting materials selected for this project. Optional items and referee reports do not count. Received does not mean reviewed or approved.</p>
+  </section>
+  <p><a href="{{ url_for('web.project_materials', code=project.code) }}">Open materials</a> &middot;
+    <a href="{{ url_for('web.project_contributors', code=project.code) }}">Edit requirements</a></p>
+  {% if summary.author_count %}
+    <form method="get">
+      <label><input type="checkbox" name="missing" value="1" {% if missing_only %}checked{% endif %}> Show missing items only</label>
+      <button type="submit">Apply filter</button>
+    </form>
+    {% if authors %}
+      <div class="table-wrap">
+        <table>
+          <caption>{{ 'Authors with missing required items' if missing_only else 'Required materials by author' }}</caption>
+          <thead><tr><th scope="col">Author</th>{% for piece in summary.required %}<th scope="col">{{ labels[piece] }}</th>{% endfor %}<th scope="col">Progress</th></tr></thead>
+          <tbody>
+          {% for row in authors %}
+            <tr>
+              <th scope="row">{{ row.person.name }}</th>
+              {% for piece in row.pieces %}
+                <td>
+                {% if missing_only and piece.received %}
+                  <span aria-label="Received, hidden by filter">&mdash;</span>
+                {% else %}
+                  <a href="{{ url_for('web.author_piece', code=project.code, person_id=row.person.id, piece=piece.type) }}">{{ 'Received' if piece.received else 'Missing' }}</a>
+                {% endif %}
+                </td>
+              {% endfor %}
+              <td>{{ row.received }} of {{ row.total }}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p>No missing required items. All authors have submitted everything required.</p>
+    {% endif %}
+  {% else %}
+    <p>No authors yet. <a href="{{ url_for('web.project_edit', code=project.code) }}#authors">Add authors</a> to start tracking submissions.</p>
+  {% endif %}
+{% endblock %}

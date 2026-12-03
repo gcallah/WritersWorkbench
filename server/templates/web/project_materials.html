@@ -3,6 +3,7 @@
 {% block content %}
   <p><a href="{{ url_for('web.project_list') }}">&larr; Back to projects</a></p>
   <h1>{{ project.name }}: materials</h1>
+  <p><a href="{{ url_for('web.project_progress', code=project.code) }}">View submission progress</a></p>
 
   <form class="panel wide" method="post" enctype="multipart/form-data" action="{{ url_for('web.project_toc_save', code=project.code) }}">
     <h2>Table of contents</h2>

@@ -14,6 +14,7 @@ from secrets import compare_digest
 from flask import (Blueprint, abort, current_app, flash, redirect,
                    render_template, request, url_for)
 
+from projects import progress
 from projects import materials, toc
 import projects.person_project as pp
 import projects.people as people
@@ -33,13 +34,7 @@ PIECE_LABELS = {
     'referee_report': 'Referee report',
 }
 # The project requirement, if any, that asks authors for each piece.
-REQUIRED_BY = {
-    'bio': 'requires_bio',
-    'permission': 'requires_permission',
-    'address': 'requires_address',
-    'abstract': 'requires_abstract',
-    'keywords': 'requires_keywords',
-}
+REQUIRED_BY = progress.REQUIRED_BY
 
 
 # A "blueprint" is a group of related pages. endpoints.py plugs it into
@@ -305,7 +300,8 @@ def _piece_rows(project, record):
         rows.append({'type': piece,
                      'label': PIECE_LABELS.get(piece, piece),
                      'received': bool(record.get(flag)),
-                     'required': bool(field and project.get(field))})
+                     'required': piece == 'submission' or bool(
+                         field and project.get(field))})
     return rows
 
 
@@ -404,3 +400,18 @@ def author_piece_save(code, person_id, piece):
     label = PIECE_LABELS.get(piece, piece).lower()
     flash(f'Saved {label} for {person[people.NAME]}.', 'success')
     return redirect(url_for('web.project_materials', code=code))
+
+
+@web.get('/projects/<code>/progress')
+def project_progress(code):
+    """Show required receipts, with an optional missing-items-only view."""
+    project = _multi_author_project(code)
+    if project is None:
+        return redirect(url_for('web.project_list'))
+    summary = progress.summarize(code)
+    missing_only = request.args.get('missing') == '1'
+    authors = [row for row in summary['authors']
+               if not missing_only or not row['complete']]
+    return render_template('web/project_progress.html', project=project,
+                           summary=summary, authors=authors,
+                           missing_only=missing_only, labels=PIECE_LABELS)

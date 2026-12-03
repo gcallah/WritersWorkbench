@@ -659,3 +659,42 @@ def test_edit_links_to_materials_for_multi_author_projects(client, volume):
     code, _, _ = volume
     response = client.get(f'/web/projects/{code}/edit', headers=_login_header())
     assert _materials_url(code).encode() in response.data
+
+
+def test_progress_filters_and_links(client, volume):
+    code, names, ids = volume
+    url = f'/web/projects/{code}/progress'
+    pqry.update(code, {'requires_bio': True})
+    for piece in ('bio', 'submission'):
+        pp.mark_received(code, ids[names[0]], piece)
+    response = client.get(url, headers=_login_header())
+    assert response.status_code == 200
+    assert b'2 of 4 required items received' in response.data
+    assert b'1 of 2 authors' in response.data
+    assert _piece_url(code, ids[names[1]], 'submission').encode() in response.data
+    assert _piece_url(code, ids[names[1]], 'abstract').encode() not in response.data
+    filtered = client.get(url + '?missing=1', headers=_login_header())
+    assert names[0].encode() not in filtered.data
+    assert names[1].encode() in filtered.data
+    assert b'2 of 4 required items received' in filtered.data
+    for piece in ('bio', 'submission'):
+        pp.mark_received(code, ids[names[1]], piece)
+    assert b'No missing required items' in client.get(
+        url + '?missing=1', headers=_login_header()).data
+    for page in ('/web/projects', f'/web/projects/{code}/edit',
+                 _materials_url(code)):
+        assert url.encode() in client.get(page, headers=_login_header()).data
+
+
+def test_progress_access_and_empty_state(client, volume, project_code):
+    code, _, _ = volume
+    url = f'/web/projects/{code}/progress'
+    assert client.get(url).status_code == 401
+    assert client.get('/web/projects/missing/progress',
+                      headers=_login_header()).status_code == 302
+    assert client.get(f'/web/projects/{project_code}/progress',
+                      headers=_login_header()).status_code == 302
+    pp.set_authors(code, [])
+    response = client.get(url, headers=_login_header())
+    assert b'No authors yet' in response.data
+    assert b'0 of 0 required items received' in response.data
