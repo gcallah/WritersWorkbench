@@ -661,6 +661,17 @@ def test_edit_links_to_materials_for_multi_author_projects(client, volume):
     assert _materials_url(code).encode() in response.data
 
 
+def test_fixed_type_note_is_a_pop_up(client, project_code):
+    # The note is in a tooltip on the project type, not a line of its own.
+    response = client.get(f'/web/projects/{project_code}/edit',
+                          headers=_login_header())
+    assert response.status_code == 200
+    page = response.data.decode()
+    assert 'role="tooltip">The type is fixed.' in page
+    assert 'aria-describedby="type-tip"' in page
+    assert 'class="hint">The type is fixed.' not in page
+
+
 def test_progress_filters_and_links(client, volume):
     code, names, ids = volume
     url = f'/web/projects/{code}/progress'

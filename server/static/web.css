@@ -44,6 +44,13 @@ legend { font-weight: 600; margin-bottom: 8px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 fieldset[hidden] { display: none; }
 
+/* A note that pops up on hover or keyboard focus (e.g. "The type is fixed"). */
+.tip { position: relative; display: inline-flex; align-items: center; gap: 6px; cursor: help; border-radius: 3px; }
+.tip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tip-icon { display: inline-grid; place-items: center; width: 16px; height: 16px; border: 1px solid var(--muted); border-radius: 50%; color: var(--muted); font-size: 11px; font-style: italic; font-family: Georgia, serif; }
+.tip-text { display: none; position: absolute; left: 0; top: calc(100% + 6px); z-index: 10; width: max-content; max-width: min(320px, 80vw); padding: 8px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--ink); color: var(--paper); font-size: 13px; font-weight: 400; line-height: 1.4; box-shadow: 0 2px 8px rgb(0 0 0 / 15%); }
+.tip:hover .tip-text, .tip:focus .tip-text { display: block; }
+
 /* Screens for filling in materials. */
 .panel.wide { max-width: none; }
 textarea { width: 100%; }

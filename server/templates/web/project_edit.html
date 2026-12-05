@@ -12,7 +12,14 @@
       <legend>Project details</legend>
       <label for="name">Project name</label>
       <input id="name" name="name" required maxlength="200" value="{{ project.name }}">
-       <p>Project type: <strong title="The type is fixed. If you need a different type, delete this project and create a new one.">{{ type_choices.get(project.type, project.type) }}</strong></p>
+      {# The note pops up on hover or keyboard focus instead of always taking up space (#49). #}
+      <p>Project type:
+        <span class="tip" tabindex="0" aria-describedby="type-tip">
+          <strong>{{ type_choices.get(project.type, project.type) }}</strong>
+          <span class="tip-icon" aria-hidden="true">i</span>
+          <span class="tip-text" id="type-tip" role="tooltip">The type is fixed. If you need a different type, delete this project and create a new one.</span>
+        </span>
+      </p>
     </fieldset>
 
     <fieldset>
