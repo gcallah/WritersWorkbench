@@ -12,8 +12,7 @@
       <legend>Project details</legend>
       <label for="name">Project name</label>
       <input id="name" name="name" required maxlength="200" value="{{ project.name }}">
-      <p>Project type: <strong>{{ type_choices.get(project.type, project.type) }}</strong></p>
-      <p class="hint">The type is fixed. If you need a different type, delete this project and create a new one.</p>
+       <p>Project type: <strong title="The type is fixed. If you need a different type, delete this project and create a new one.">{{ type_choices.get(project.type, project.type) }}</strong></p>
     </fieldset>
 
     <fieldset>
