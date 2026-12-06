@@ -14,7 +14,7 @@ from secrets import compare_digest
 from flask import (Blueprint, abort, current_app, flash, redirect,
                    render_template, request, session, url_for)
 
-from projects import manuscript, progress
+from projects import chapters, manuscript, progress
 from projects import materials, toc
 import projects.person_project as pp
 import projects.people as people
@@ -501,3 +501,32 @@ def project_manuscript_action(code, person_id):
     else:
         flash('Manuscript tracking updated.', 'success')
     return redirect(url_for('web.project_manuscripts', code=code))
+
+
+@web.post('/projects/<code>/authors/<person_id>/submission/upload')
+def chapter_upload(code, person_id):
+    """Upload an original chapter and keep its Markdown history."""
+    from pathlib import Path
+
+    project, person, problem = _fill_in_target(code, person_id, 'submission')
+    if problem is not None:
+        return problem
+    here = url_for('web.author_piece', code=code,
+                   person_id=person_id, piece='submission')
+    uploaded = request.files.get('file')
+    try:
+        if uploaded is None or not uploaded.filename:
+            raise ValueError('Choose a chapter file.')
+        chapters.save_upload(
+            code, person_id,
+            uploaded.stream.read(materials.MAX_FILE_BYTES + 1),
+            Path(uploaded.filename).suffix.lower())
+    except ValueError as err:
+        flash(str(err), 'error')
+    except (KeyError, OSError) as err:
+        current_app.logger.error('Chapter upload failed: %s', err)
+        flash('Could not save the chapter. Please try again.', 'error')
+    else:
+        flash('Chapter uploaded. Original preserved and Markdown versioned.',
+              'success')
+    return redirect(here)

@@ -3,6 +3,14 @@
 {% block content %}
   <p><a href="{{ url_for('web.project_materials', code=project.code) }}">&larr; Back to {{ project.name }}</a></p>
   <h1>{{ label }}: {{ person.name }}</h1>
+  {% if piece == 'submission' %}
+  <form class="panel wide" method="post" enctype="multipart/form-data" action="{{ url_for('web.chapter_upload', code=project.code, person_id=person.id) }}">
+    <label for="chapter-file">Upload a chapter</label>
+    <input id="chapter-file" name="file" type="file" accept=".docx,.md,.txt" required>
+    <p class="hint">Word, Markdown, or UTF-8 text, up to 10 MB. The original is kept and converted Markdown is versioned. Uploading replaces the text below. Download or copy any unsaved edits first.</p>
+    <button type="submit">Upload chapter</button>
+  </form>
+  {% endif %}
   <form class="panel wide" method="post" action="{{ url_for('web.author_piece_save', code=project.code, person_id=person.id, piece=piece) }}">
     <label for="text">{{ label }}</label>
     <textarea id="text" name="text" rows="14" maxlength="{{ max_text }}" required placeholder="Paste or type the {{ label|lower }} here.">{{ text }}</textarea>

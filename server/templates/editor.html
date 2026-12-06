@@ -107,11 +107,11 @@
         <div class="upload-bar">
           <label class="file-picker" for="document-file">
             <i data-lucide="file-up" aria-hidden="true"></i>
-            <span id="file-name">Choose Word or PDF</span>
+            <span id="file-name">Choose document</span>
           </label>
-          <input id="document-file" type="file" accept=".docx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" disabled>
+          <input id="document-file" type="file" accept=".md,.txt,.docx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" disabled>
           <button id="upload-document" class="secondary" type="button" disabled>Upload document</button>
-          <span class="upload-limit">DOCX or PDF, up to 10 MB</span>
+          <span class="upload-limit">Chapters: DOCX, MD, TXT. Other pieces: DOCX, PDF. Up to 10 MB.</span>
         </div>
         {# The plain box is kept as a fallback in case Toast UI fails to load. #}
         <textarea id="piece-text" maxlength="100000" spellcheck="true" disabled></textarea>

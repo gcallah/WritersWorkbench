@@ -96,7 +96,7 @@ def save_file(project_code, data):
     return save(project_code, text.replace('\r\n', '\n').replace('\r', '\n'))
 
 
-def _word_to_markdown(data):
+def word_to_markdown(data):
     """Convert the bytes of a .docx file to markdown text."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -119,7 +119,7 @@ def save_word(project_code, data):
         raise ValueError('Choose a Word (.docx) file that is not empty.')
     if len(data) > MAX_WORD_BYTES:
         raise ValueError('The Word file must be at most 10 MB.')
-    text = _word_to_markdown(data)
+    text = word_to_markdown(data)
     if not text:
         raise ValueError('That Word file has no text to use.')
     return save(project_code, text)

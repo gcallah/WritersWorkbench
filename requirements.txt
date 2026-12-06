@@ -6,3 +6,4 @@ git+https://github.com/AthenaKouKou/BackEndCore.git
 icecream
 requests
 mammoth==1.11.0
+filelock>=3.16,<4

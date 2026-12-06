@@ -5,7 +5,7 @@ from pathlib import Path
 from flask import Blueprint, current_app, jsonify, request, session
 from werkzeug.exceptions import HTTPException
 
-from projects import toc
+from projects import chapters, toc
 from server.project_handler import ContributorStore, ProjectContributorStore
 from server.web import SESSION_USER, same_site_request
 
@@ -168,8 +168,11 @@ def upload_piece(contributor_id, piece_type):
     if uploaded is None or not uploaded.filename:
         raise ValueError('Choose a Word or PDF document.')
     extension = Path(uploaded.filename).suffix.lower()
-    if extension not in {'.docx', '.pdf'}:
-        raise ValueError('Choose a .docx or .pdf document.')
+    allowed = (chapters.EXTENSIONS if piece_type == 'submission'
+               and request.args.get('project') else {'.docx', '.pdf'})
+    if extension not in allowed:
+        raise ValueError('For project chapters choose .docx, .md, or .txt; '
+                         'other documents support .docx or .pdf.')
     data = uploaded.stream.read(MAX_UPLOAD_BYTES + 1)
     if len(data) > MAX_UPLOAD_BYTES:
         raise ValueError('Documents must be at most 10 MB.')

@@ -277,3 +277,25 @@ An empty project shows an invitation to add authors, not 100% completion.
 Totals come from current `People` / `PersonProject` records and requirements;
 there is no separate dashboard table or migration. Changing requirements or
 author links changes the totals without deleting manuscripts.
+
+### Chapter uploads (#46)
+
+Open a project's **Materials**, then an author's **Submission** and choose
+**Upload chapter**. The contributor editor's document upload uses the same
+workflow. Chapters accept `.docx`, `.md`, and UTF-8 `.txt`, up to 10 MB and
+100,000 converted characters. Export PDFs to Word or text first. Word conversion
+uses the existing Mammoth dependency, also used for table-of-contents uploads.
+
+Every original is preserved under
+`instance/projects/<code>/chapters/originals/<person-id>/<upload-id>.<extension>`.
+Converted Markdown is committed to a separate local Git repository at
+`instance/projects/<code>/chapters/history`, named `<person-id>.md`. Commit
+messages identify the corresponding original upload. Git must be installed;
+no GitHub credentials or remote are needed. Manuscripts are not pushed into the
+application's source repository. Back up this directory along with the database.
+The existing text editor is populated with the converted text, and receipt is
+marked only after saving. Plain-text edits continue to use the existing Save
+behavior; Git revisions are recorded on document upload.
+
+These screens retain the existing shared editor login. Per-author accounts and
+permissions remain separate work (#50/#51); this feature does not create them.

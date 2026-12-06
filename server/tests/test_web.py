@@ -858,3 +858,30 @@ def test_web_login_also_opens_editor_api(anon):
     assert anon.get('/api/contributors').status_code == 401
     anon.post('/web/login', data={'username': USERNAME, 'password': PASSWORD})
     assert anon.get('/api/contributors').status_code == 200
+
+
+def test_chapter_upload_and_history(client, anon, volume):
+    from projects import chapters, materials, storage
+
+    code, names, ids = volume
+    person = ids[names[0]]
+    url = f'/web/projects/{code}/authors/{person}/submission/upload'
+    # Exercise Eric's session login without the legacy Basic Auth header.
+    client.environ_base.pop('HTTP_AUTHORIZATION', None)
+    assert anon.post(url).status_code == 302
+    response = client.post(
+        url,
+        data={'file': (BytesIO(_word_file('My chapter')), '../chapter.docx')},
+        follow_redirects=True)
+    assert response.status_code == 200
+    assert b'Original preserved and Markdown versioned' in response.data
+    assert 'My chapter' in materials.read_text(code, person, 'submission')
+    history = storage.project_directory(code) / 'chapters' / 'history'
+    assert 'My chapter' in chapters._git(history, 'show', f'HEAD:{person}.md')
+    # The existing contributor editor uses the same upload workflow.
+    response = client.post(
+        f'/api/contributors/{person}/pieces/submission/document?project={code}',
+        data={'file': (BytesIO(b'# Revised chapter'), 'chapter.md')})
+    assert response.status_code == 200
+    assert chapters._git(history, 'rev-list', '--count', 'HEAD').strip() == '2'
+    assert materials.read_text(code, person, 'submission') == '# Revised chapter'

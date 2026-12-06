@@ -297,13 +297,14 @@ function allowDiscard(includeRequirements = false) {
 
 function clearDocumentUpload() {
   byId('document-file').value = '';
-  byId('file-name').textContent = 'Choose Word or PDF';
+  byId('file-name').textContent = 'Choose document';
 }
 
 function updateControls() {
   byId('project-select').disabled = busy || creating || !projectsAvailable;
   piece.setDisabled(busy || selected === null);
   byId('save').disabled = busy || !pieceDirty() || !piece.value().trim() || tooLong();
+  byId('document-file').accept = projectCode && pieceType === 'submission' ? '.docx,.md,.txt' : '.docx,.pdf';
   byId('document-file').disabled = busy || selected === null;
   byId('upload-document').disabled = busy || selected === null || !byId('document-file').files.length;
   byId('referee-form').hidden = selected === null || pieceType !== 'submission';
@@ -511,12 +512,13 @@ byId('referee-form').addEventListener('submit', async (event) => {
 
 byId('document-file').addEventListener('change', () => {
   const file = byId('document-file').files[0];
-  byId('file-name').textContent = file?.name || 'Choose Word or PDF';
+  byId('file-name').textContent = file?.name || 'Choose document';
   updateControls();
 });
 byId('upload-document').addEventListener('click', async () => {
   const file = byId('document-file').files[0];
   if (busy || !selected || !file) return;
+  if (projectCode && pieceType === 'submission' && !allowDiscard()) return;
   busy = true;
   updateControls();
   status('Uploading document...');
@@ -529,9 +531,15 @@ byId('upload-document').addEventListener('click', async () => {
     selected = record;
     contributors = contributors.map((entry) => entry.id === record.id ? record : entry);
     byId('document-file').value = '';
-    byId('file-name').textContent = 'Choose Word or PDF';
+    byId('file-name').textContent = 'Choose document';
     renderContributors();
     renderReceipt();
+    if (projectCode && pieceType === 'submission') {
+      const saved = await api(`/api/contributors/${selected.id}/pieces/${pieceType}`);
+      savedText = saved.text;
+      piece.setValue(savedText);
+      baseline = piece.value();
+    }
     status(`${labels[pieceType]} document uploaded`);
   } catch (error) {
     status(error.message, true);

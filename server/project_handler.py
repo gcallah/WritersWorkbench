@@ -7,7 +7,7 @@ from threading import RLock
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from projects import materials, people, storage
+from projects import chapters, materials, people, storage
 import projects.person_project as pp
 
 
@@ -239,8 +239,12 @@ class ProjectContributorStore:
                 self._comments_path(contributor_id, piece_type), text)
 
     def save_file(self, contributor_id, piece_type, data, extension):
-        materials.save_file(self.project_code, contributor_id,
-                            piece_type, data, extension)
+        if piece_type == 'submission':
+            chapters.save_upload(self.project_code, contributor_id,
+                                 data, extension)
+        else:
+            materials.save_file(self.project_code, contributor_id,
+                                piece_type, data, extension)
         return self._fetch(contributor_id)
 
     def set_referee(self, contributor_id, has_referee):
