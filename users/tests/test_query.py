@@ -246,3 +246,70 @@ def test_legacy_import_preserves_ids_and_does_not_overwrite(monkeypatch):
     finally:
         if qry.is_valid(user_id):
             qry.delete(user_id)
+
+
+# --- Author logins with temporary passwords (issue #50) ---
+
+def _new_person_id():
+    """A made-up person id, so each test gets its own person."""
+    from uuid import uuid4
+    return uuid4().hex
+
+
+def test_create_author_login():
+    person_id = _new_person_id()
+    login = qry.create_author_login(person_id, 'Ada Lovelace')
+    try:
+        user = qry.fetch_by_key(login[qry.ID])
+        assert user[qry.PERSON_ID] == person_id
+        assert user[qry.MUST_CHANGE_PASSWORD] is True
+        assert login[qry.USERNAME].startswith('ada.lovelace')
+        # The temporary password works, but isn't stored as plain text.
+        assert qry.check_password(login[qry.ID], login['temp_password'])
+        assert login['temp_password'] not in str(user)
+    finally:
+        qry.delete(login[qry.ID])
+
+
+def test_one_login_per_person():
+    person_id = _new_person_id()
+    login = qry.create_author_login(person_id, 'Grace Hopper')
+    try:
+        assert qry.create_author_login(person_id, 'Grace Hopper') is None
+        assert qry.fetch_by_person(person_id)[qry.ID] == login[qry.ID]
+    finally:
+        qry.delete(login[qry.ID])
+
+
+def test_usernames_are_unique():
+    first = qry.create_author_login(_new_person_id(), 'Sam Lee')
+    second = qry.create_author_login(_new_person_id(), 'Sam Lee')
+    try:
+        assert first[qry.USERNAME] != second[qry.USERNAME]
+        assert second[qry.USERNAME].startswith(first[qry.USERNAME])
+    finally:
+        qry.delete(first[qry.ID])
+        qry.delete(second[qry.ID])
+
+
+def test_temp_passwords_differ():
+    assert qry.make_temp_password() != qry.make_temp_password()
+    assert len(qry.make_temp_password()) >= 12
+
+
+def test_username_from_unusual_name():
+    assert qry.make_username('  José   O\'Brien-Smith ').startswith(
+        'jos.o.brien.smith')
+    assert qry.make_username('!!!').startswith('author')
+
+
+def test_new_password_clears_must_change():
+    login = qry.create_author_login(_new_person_id(), 'Temp Author')
+    try:
+        qry.update(login[qry.ID], {qry.PASSWORD: 'my-own-password'})
+        user = qry.fetch_by_key(login[qry.ID])
+        assert user[qry.MUST_CHANGE_PASSWORD] is False
+        assert qry.check_password(login[qry.ID], 'my-own-password')
+        assert not qry.check_password(login[qry.ID], login['temp_password'])
+    finally:
+        qry.delete(login[qry.ID])

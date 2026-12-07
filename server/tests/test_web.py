@@ -709,3 +709,84 @@ def test_progress_access_and_empty_state(client, volume, project_code):
     response = client.get(url, headers=_login_header())
     assert b'No authors yet' in response.data
     assert b'0 of 0 required items received' in response.data
+
+
+# --- Author logins with temporary passwords (issue #50) ---
+
+def _delete_logins(names):
+    """Remove the logins made for these authors, plus the authors."""
+    import users.query as uqry
+    for name in names:
+        for person_id in people.fetch_by_name(name):
+            login = uqry.fetch_by_person(person_id)
+            if login is not None:
+                uqry.delete(login[uqry.ID])
+    _delete_authors(names)
+
+
+def test_saving_authors_shows_new_logins_once(client, project_code):
+    import users.query as uqry
+    ada, sam = f'Ada {uuid4().hex[:8]}', f'Sam {uuid4().hex[:8]}'
+    try:
+        response = client.post(f'/web/projects/{project_code}/edit',
+                               headers=_login_header(),
+                               data=_edit_form(project_code,
+                                               f'{ada}\n{sam}'))
+        # The page lists both new logins with working temp passwords.
+        assert response.status_code == 200
+        assert b'New author logins' in response.data
+        for name in (ada, sam):
+            assert name.encode() in response.data
+            person_id = next(iter(people.fetch_by_name(name)))
+            login = uqry.fetch_by_person(person_id)
+            assert login[uqry.MUST_CHANGE_PASSWORD] is True
+            assert login[uqry.USERNAME].encode() in response.data
+
+        # Saving again makes no new logins, so nothing is shown again.
+        response = client.post(f'/web/projects/{project_code}/edit',
+                               headers=_login_header(),
+                               data=_edit_form(project_code,
+                                               f'{ada}\n{sam}'))
+        assert response.status_code == 302
+    finally:
+        _delete_logins([ada, sam])
+
+
+def test_author_on_two_projects_gets_one_login(client, project_code):
+    import users.query as uqry
+    name = f'Both {uuid4().hex[:8]}'
+    other = pqry.add(dict(pqry.TEST_SAMPLE))
+    try:
+        first = pp.set_authors(project_code, [name]) and \
+            pp.create_author_logins(project_code)
+        second = pp.set_authors(other, [name]) and \
+            pp.create_author_logins(other)
+        assert len(first) == 1
+        assert second == []
+        person_id = next(iter(people.fetch_by_name(name)))
+        assert uqry.fetch_by_person(person_id) is not None
+    finally:
+        _delete_logins([name])
+        pqry.delete(other)
+
+
+def test_authors_api_returns_new_logins(client, project_code):
+    from backendcore.common.constants import AUTH_KEY
+    from server.apis.project_authors import PROJ_AUTHORS_W_NS
+    name = f'Api {uuid4().hex[:8]}'
+    url = f'{PROJ_AUTHORS_W_NS}/{project_code}'
+    params = {pqry.USER: pqry.TEST_USER}
+    headers = {AUTH_KEY: 'test-key'}
+    try:
+        response = client.put(url, json={'authors': [name]},
+                              headers=headers, query_string=params)
+        assert response.status_code == 200
+        new_logins = response.json['new_logins']
+        assert [login['name'] for login in new_logins] == [name]
+        assert new_logins[0]['temp_password']
+        # The same authors again: no new logins this time.
+        response = client.put(url, json={'authors': [name]},
+                              headers=headers, query_string=params)
+        assert response.json['new_logins'] == []
+    finally:
+        _delete_logins([name])
