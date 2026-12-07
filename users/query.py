@@ -1,4 +1,6 @@
 """User CRUD. New users require a password; old records remain readable."""
+import re
+import secrets
 from uuid import uuid4
 
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -13,6 +15,12 @@ NAME = 'name'
 AUTH_KEY = 'auth_key'
 PASSWORD = 'password'
 PASSWORD_HASH = 'password_hash'
+# Author logins (issue #50):
+USERNAME = 'username'
+# Which person (in the People table) this login belongs to.
+PERSON_ID = 'person_id'
+# True until the author replaces their temporary password.
+MUST_CHANGE_PASSWORD = 'must_change_password'
 
 REQUIRED_FLDS = [NAME, AUTH_KEY, PASSWORD]
 
@@ -91,7 +99,12 @@ def update(user_id, update_dict: dict):
             _check_fld(fld_nm, update_dict[fld_nm])
     if fetch_by_key(user_id) is None:
         raise ValueError(f'No user with id {user_id}')
-    return get_cache(COLLECT).update(user_id, _prepare(update_dict))
+    changes = _prepare(update_dict)
+    # Once someone picks their own password, the temporary one is gone,
+    # so they no longer need to change it.
+    if PASSWORD_HASH in changes:
+        changes[MUST_CHANGE_PASSWORD] = False
+    return get_cache(COLLECT).update(user_id, changes)
 
 
 @needs_users_cache
@@ -123,6 +136,84 @@ def delete(user_id):
     if fetch_by_key(user_id) is None:
         raise ValueError(f'No user with id {user_id}')
     return get_cache(COLLECT).delete(user_id)
+
+
+# --- Author logins with temporary passwords (issue #50) ---
+
+# 9 random bytes become a 12-character password of letters, digits,
+# "-" and "_", which is hard to guess but easy to copy into an email.
+TEMP_PASSWORD_BYTES = 9
+
+
+def make_temp_password():
+    """Make a random temporary password."""
+    return secrets.token_urlsafe(TEMP_PASSWORD_BYTES)
+
+
+@needs_users_cache
+def fetch_by_person(person_id):
+    """Return the login that belongs to this person, or None."""
+    found = get_cache(COLLECT).fetch_by_fld_val(PERSON_ID, person_id)
+    for user in found.values():
+        return _without_password(user)
+    return None
+
+
+@needs_users_cache
+def username_taken(username):
+    """True if some login already uses this username."""
+    return bool(get_cache(COLLECT).fetch_by_fld_val(USERNAME, username))
+
+
+def _base_username(name):
+    """
+    Turn a name into a simple username: "Ada Lovelace" becomes
+    "ada.lovelace". Anything that isn't a plain letter or digit is
+    dropped, so the username is easy to type.
+    """
+    words = re.findall(r'[a-z0-9]+', name.lower())
+    return '.'.join(words) or 'author'
+
+
+def make_username(name):
+    """
+    A username for this name that nobody else has: "ada.lovelace",
+    or "ada.lovelace2", "ada.lovelace3"... if it is taken.
+    """
+    base = _base_username(name)
+    username = base
+    number = 2
+    while username_taken(username):
+        username = f'{base}{number}'
+        number += 1
+    return username
+
+
+def create_author_login(person_id, name):
+    """
+    Give this person (an author) a login with a temporary password, if
+    they don't have one yet.
+
+    Returns a dict with the new login's id, username and temporary
+    password, so it can be shown to the editor ONCE to pass on. Only a
+    salted hash of the password is stored. Returns None if the person
+    already had a login.
+    """
+    if fetch_by_person(person_id) is not None:
+        return None
+    temp_password = make_temp_password()
+    username = make_username(name)
+    user_id = add({
+        NAME: name,
+        USERNAME: username,
+        PERSON_ID: person_id,
+        # A random key, like the one every other user has.
+        AUTH_KEY: secrets.token_hex(16),
+        PASSWORD: temp_password,
+        MUST_CHANGE_PASSWORD: True,
+    })
+    return {ID: user_id, NAME: name, USERNAME: username,
+            'temp_password': temp_password}
 
 
 TEST_SAMPLE = {
