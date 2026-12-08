@@ -10,6 +10,7 @@ a { color: var(--accent); }
 .brand { font-family: Georgia, serif; font-size: 25px; color: var(--ink); text-decoration: none; }
 nav { display: flex; gap: 20px; align-items: center; }
 nav form { margin: 0; }
+.actions.login-extras { justify-content: space-between; margin-top: 8px; }
 main { max-width: 960px; margin: 0 auto; padding: 32px 24px; }
 h1 { font-size: 24px; margin: 0 0 20px; }
 h2 { font-size: 17px; margin: 0 0 12px; }

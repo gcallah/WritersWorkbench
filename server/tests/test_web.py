@@ -108,6 +108,8 @@ def test_login_page_loads(anon):
     response = anon.get('/web/login')
     assert response.status_code == 200
     assert b'name="password"' in response.data
+    assert b'Forgot password?' in response.data
+    assert b'Register' in response.data
     assert b'Log out' not in response.data
 
 
