@@ -214,10 +214,19 @@ def project_update(code):
             people.check_name(name)
         pqry.update(code, changes)
         pp.set_authors(code, author_names)
+        # Every author gets a login with a temporary password (#50).
+        new_logins = pp.create_author_logins(code)
     except ValueError as err:
         # Stay on the edit page so the person can fix the problem.
         flash(str(err), 'error')
         return redirect(url_for('web.project_edit', code=code))
+    if new_logins:
+        # Show the new logins right here instead of redirecting, so the
+        # temporary passwords never get stored in a cookie or a link.
+        # This is the only time they can be seen.
+        return render_template('web/new_logins.html',
+                               project_name=changes[pqry.NAME],
+                               logins=new_logins)
     flash(f'Saved "{changes[pqry.NAME]}".', 'success')
     return redirect(url_for('web.project_list'))
 

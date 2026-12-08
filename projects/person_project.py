@@ -19,6 +19,7 @@ from uuid import uuid4
 from backendcore.data.caching import get_cache, needs_cache
 
 from projects import people, query
+import users.query as uqry
 
 COLLECT = 'PersonProject'
 
@@ -285,6 +286,25 @@ def set_authors(project_code, names):
     for person_id in wanted - current:
         link(person_id, project_code, people.AUTHOR)
     return fetch_authors(project_code)
+
+
+def create_author_logins(project_code):
+    """
+    Make sure every author on this project has a login (issue #50).
+    Authors who don't have one yet get one with a temporary password.
+
+    Returns a list with one dict per NEW login (name, username and
+    temporary password), so the editor can be shown them once and send
+    each author theirs. Authors who already had a login are skipped,
+    even if they got it from another project.
+    """
+    new_logins = []
+    for author in fetch_authors(project_code):
+        login = uqry.create_author_login(author[people.ID],
+                                         author[people.NAME])
+        if login is not None:
+            new_logins.append(login)
+    return new_logins
 
 
 @needs_person_project_cache

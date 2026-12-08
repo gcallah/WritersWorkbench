@@ -1,0 +1,29 @@
+{% extends "web/base.html" %}
+{% block title %}New author logins{% endblock %}
+{% block content %}
+  <p class="flash flash-success" role="status">Saved "{{ project_name }}".</p>
+  <h1>New author logins</h1>
+  {# These passwords are stored scrambled (hashed), so this page is the
+     only place they can ever be seen. #}
+  <p class="lead">These authors now have logins with temporary passwords.
+    Send each author their own username and password.
+    <strong>This is the only time the passwords are shown.</strong>
+    Each login is marked to have its temporary password changed.</p>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Author</th><th>Username</th><th>Temporary password</th></tr>
+      </thead>
+      <tbody>
+        {% for login in logins %}
+          <tr>
+            <td>{{ login.name }}</td>
+            <td><code>{{ login.username }}</code></td>
+            <td><code>{{ login.temp_password }}</code></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p><a class="button" href="{{ url_for('web.project_list') }}">I've saved these, back to projects</a></p>
+{% endblock %}
