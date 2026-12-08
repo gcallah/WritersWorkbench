@@ -5,7 +5,7 @@ from uuid import uuid4
 from backendcore.data.caching import get_cache, needs_cache
 
 from projects import query
-from projects.person_project import PIECES
+from projects.person_project import PIECES, require_volume
 
 
 COLLECT = 'ProjectContributors'
@@ -106,15 +106,6 @@ def _update_cache_or_fail(contributor_id, updates, error_msg):
 def _build_piece_flags(record):
     """Extract piece flags from record, defaulting missing to False."""
     return {flag: record.get(flag, False) for _, flag in PIECES.values()}
-
-
-def require_volume(project_code):
-    project = query.fetch_by_key(project_code)
-    if project is None:
-        raise KeyError('Project not found.')
-    if not query.is_multi_author(project[query.TYPE]):
-        raise ValueError('Contributors need a multi-author project.')
-    return project
 
 
 @needs_contributors

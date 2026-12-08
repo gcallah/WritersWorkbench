@@ -401,6 +401,32 @@ def _piece_url(code, person_id, piece):
     return f'/web/projects/{code}/authors/{person_id}/{piece}'
 
 
+def test_journal_manuscript_tracking(client):
+    code = pqry.add({**pqry.TEST_SAMPLE, pqry.TYPE: pqry.JOURNAL_ISSUE})
+    person = people.add('Journal Writer', [people.AUTHOR])
+    pp.link(person, code, people.AUTHOR)
+    page = f'/web/projects/{code}/manuscripts'
+    action = f'/web/projects/{code}/authors/{person}/manuscript'
+    headers = _login_header()
+    try:
+        assert client.get(page).status_code == 401
+        assert b'Save a submission' in client.get(page, headers=headers).data
+        materials.save_text(code, person, 'submission', 'A submission')
+        assert b'Submitted' in client.get(page, headers=headers).data
+        response = client.post(action, headers=headers, data={
+            'action': 'assign_referee', 'referee': 'A Referee'},
+            follow_redirects=True)
+        assert b'Referee Review' in response.data
+        assert b'A Referee' in response.data
+        response = client.post(action, headers=headers, data={
+            'action': 'done'}, follow_redirects=True)
+        assert b'not available' in response.data
+        assert b'Referee Review' in response.data
+    finally:
+        people.delete(person)
+        pqry.delete(code)
+
+
 def test_materials_page_lists_authors_as_pending(client, volume):
     code, names, _ = volume
     response = client.get(_materials_url(code), headers=_login_header())

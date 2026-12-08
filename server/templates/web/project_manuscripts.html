@@ -1,0 +1,61 @@
+{% extends "web/base.html" %}
+{% block title %}Manuscripts for {{ project.name }}{% endblock %}
+{% block content %}
+  <p><a href="{{ url_for('web.project_list') }}">&larr; Back to projects</a></p>
+  <h1>{{ project.name }}: manuscripts</h1>
+  <p>Actions are recorded by the shared editor account. Referee reviews are tracked as submitted or pending; their contents are not stored here.</p>
+  {% for row in authors %}
+    <section class="panel wide">
+      <h2>{{ row.person.name }}</h2>
+      {% if not row.tracking %}
+        <p>Save a submission in <a href="{{ url_for('web.project_materials', code=project.code) }}">Materials</a> to begin tracking.</p>
+      {% else %}
+        {% set tracking = row.tracking %}
+        {% set action_url = url_for('web.project_manuscript_action', code=project.code, person_id=row.person.id) %}
+        <p>Status: <strong>{{ tracking.state }}</strong></p>
+        <h3>Referees</h3>
+        {% if tracking.referees %}
+          <ul>
+            {% for referee in tracking.referees %}
+              <li>{{ referee.name }} — {{ 'Review submitted' if referee.review_submitted else 'Review pending' }}
+                {% if tracking.state == review %}
+                  <form method="post" action="{{ action_url }}">
+                    <input type="hidden" name="referee" value="{{ referee.name }}">
+                    {% if not referee.review_submitted %}<button name="action" value="submit_review">Mark review submitted</button>{% endif %}
+                    <button name="action" value="remove_referee">Remove referee</button>
+                  </form>
+                {% endif %}
+              </li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <p>No referees assigned.</p>
+        {% endif %}
+        {% if tracking.state in (submitted, review) %}
+          <form method="post" action="{{ action_url }}">
+            <label>Referee name <input name="referee" maxlength="200" required></label>
+            <button name="action" value="assign_referee">Assign referee</button>
+          </form>
+        {% endif %}
+        <form method="post" action="{{ action_url }}">
+          {% for (state, action), destination in transitions.items() %}
+            {% if state == tracking.state %}
+              <button name="action" value="{{ action }}">{{ action.replace('_', ' ')|capitalize }} → {{ destination }}</button>
+            {% endif %}
+          {% endfor %}
+          <button name="action" value="withdraw">Withdraw</button>
+        </form>
+        <form method="post" action="{{ action_url }}">
+          <label>Editor move to
+            <select name="target">
+              {% for state in states %}<option value="{{ state }}">{{ state }}</option>{% endfor %}
+            </select>
+          </label>
+          <button name="action" value="editor_move">Move manuscript</button>
+        </form>
+      {% endif %}
+    </section>
+  {% else %}
+    <p>No authors yet. Add authors to the journal issue first.</p>
+  {% endfor %}
+{% endblock %}

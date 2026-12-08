@@ -133,6 +133,19 @@ and file writes are not a single transaction. If the file succeeds but the
 receipt update fails, the request reports failure and can be retried. As with
 the original editor, use a single server process for this initial version.
 
+### Journal manuscript tracking
+
+For journal issues, choose **Manuscripts** on the projects page. Each author
+has one tracked manuscript once their submission is saved; existing received
+submissions also start in **Submitted**. Assign named referees, mark reviews
+submitted, and move through the manuscript states shown in the workflow.
+Removing the last referee returns a manuscript in review to Submitted.
+The editor can withdraw or move a manuscript to any state. Review contents
+are not stored by this tracker, and named review assignments are separate
+from the existing yes/no referee field. All actions use the shared editor login;
+there are no separate author or referee accounts. Tracking is stored on the
+author's project link, so removing that author removes its tracking record.
+
 ### Small local example
 
 With the virtual environment active, from the repository root:

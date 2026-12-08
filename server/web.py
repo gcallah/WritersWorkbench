@@ -14,7 +14,7 @@ from secrets import compare_digest
 from flask import (Blueprint, abort, current_app, flash, redirect,
                    render_template, request, url_for)
 
-from projects import progress
+from projects import manuscript, progress
 from projects import materials, toc
 import projects.person_project as pp
 import projects.people as people
@@ -415,3 +415,42 @@ def project_progress(code):
     return render_template('web/project_progress.html', project=project,
                            summary=summary, authors=authors,
                            missing_only=missing_only, labels=PIECE_LABELS)
+
+
+@web.get('/projects/<code>/manuscripts')
+def project_manuscripts(code):
+    """Show manuscript workflow status for a journal issue."""
+    project = _multi_author_project(code)
+    if project is None:
+        return redirect(url_for('web.project_list'))
+    if project[pqry.TYPE] != pqry.JOURNAL_ISSUE:
+        abort(404)
+    authors = []
+    for person in pp.fetch_authors(code):
+        status = pp.fetch_author_status(code, person[people.ID])
+        tracking = (manuscript.fetch(code, person[people.ID])
+                    if status[pp.PIECES['submission'][1]] else None)
+        authors.append({'person': person, 'tracking': tracking})
+    return render_template('web/project_manuscripts.html', project=project,
+                           authors=authors, states=manuscript.STATES,
+                           submitted=manuscript.SUBMITTED,
+                           review=manuscript.REVIEW,
+                           transitions=manuscript.TRANSITIONS)
+
+
+@web.post('/projects/<code>/authors/<person_id>/manuscript')
+def project_manuscript_action(code, person_id):
+    """Apply a manuscript workflow action from the shared editor account."""
+    try:
+        manuscript.act(code, person_id, request.form.get('action', ''),
+                       request.form.get('referee', ''),
+                       request.form.get('target', ''))
+    except (ValueError, KeyError) as err:
+        flash(str(err), 'error')
+    except OSError as err:
+        current_app.logger.error('Could not update manuscript: %s', err)
+        flash('Could not update manuscript tracking. Please try again.',
+              'error')
+    else:
+        flash('Manuscript tracking updated.', 'success')
+    return redirect(url_for('web.project_manuscripts', code=code))
