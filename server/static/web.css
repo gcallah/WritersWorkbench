@@ -8,7 +8,8 @@ body { margin: 0; color: var(--ink); background: var(--ground); font-family: 'Tr
 a { color: var(--accent); }
 .masthead { padding: 20px 40px; border-bottom: 1px solid var(--line); background: var(--paper); display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between; align-items: center; }
 .brand { font-family: Georgia, serif; font-size: 25px; color: var(--ink); text-decoration: none; }
-nav { display: flex; gap: 20px; }
+nav { display: flex; gap: 20px; align-items: center; }
+nav form { margin: 0; }
 main { max-width: 960px; margin: 0 auto; padding: 32px 24px; }
 h1 { font-size: 24px; margin: 0 0 20px; }
 h2 { font-size: 17px; margin: 0 0 12px; }

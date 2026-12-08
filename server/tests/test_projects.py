@@ -400,6 +400,9 @@ def test_old_editor_page_is_gone(editor_client):
 def test_editor_page_and_assets(editor_client):
     code = projects_query.add({**projects_query.TEST_SAMPLE,
                                projects_query.TYPE: projects_query.COLLECTION})
+    # The /web pages use the login page instead of Basic Auth.
+    editor_client.post('/web/login', data={
+        'username': 'editor', 'password': 'test-editor-password'})
     try:
         response = editor_client.get(f'/web/projects/{code}/contributors')
     finally:

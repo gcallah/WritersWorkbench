@@ -67,19 +67,29 @@ def test_command_line_rejects_invalid_port(port):
     assert error.value.code == 2
 
 
-def _login_header(username=USERNAME, password=PASSWORD):
-    """Build the header a browser sends after the login popup."""
+def _basic_auth(username=USERNAME, password=PASSWORD):
+    """The header the contributor editor's API (still Basic Auth) needs."""
     token = b64encode(f'{username}:{password}'.encode()).decode()
-    return {'Authorization': f'Basic {token}'}
+    return f'Basic {token}'
 
 
 @pytest.fixture
-def client():
-    """A fake browser that talks to the app without starting a server."""
+def anon():
+    """A fake browser that hasn't logged in."""
     app.config.update(TESTING=True, EDITOR_USERNAME=USERNAME,
                       EDITOR_PASSWORD=PASSWORD)
-    with app.test_client() as test_client:
-        yield test_client
+    return app.test_client()
+
+
+@pytest.fixture
+def client(anon):
+    """A separate fake browser that has logged in through the login page."""
+    test_client = app.test_client()
+    test_client.environ_base['HTTP_AUTHORIZATION'] = _basic_auth()
+    response = test_client.post('/web/login', data={'username': USERNAME,
+                                                    'password': PASSWORD})
+    assert response.status_code == 302
+    return test_client
 
 
 def _codes_named(name):
@@ -88,25 +98,64 @@ def _codes_named(name):
             if proj[pqry.NAME] == name]
 
 
-def test_home_needs_login(client):
-    response = client.get('/web/')
-    assert response.status_code == 401
-    assert 'WWW-Authenticate' in response.headers
+def test_home_needs_login(anon):
+    response = anon.get('/web/projects')
+    assert response.status_code == 302
+    assert response.headers['Location'].startswith('/web/login?next=')
 
 
-def test_wrong_password_rejected(client):
-    response = client.get('/web/', headers=_login_header(password='nope'))
+def test_login_page_loads(anon):
+    response = anon.get('/web/login')
+    assert response.status_code == 200
+    assert b'name="password"' in response.data
+    assert b'Log out' not in response.data
+
+
+def test_wrong_password_rejected(anon):
+    response = anon.post('/web/login', data={'username': USERNAME,
+                                             'password': 'nope'})
     assert response.status_code == 401
+    assert b'Wrong username or password' in response.data
+    assert anon.get('/web/').status_code == 302
+
+
+def test_login_goes_back_to_requested_page(anon):
+    login_url = anon.get('/web/projects').headers['Location']
+    response = anon.post(login_url, data={'username': USERNAME,
+                                          'password': PASSWORD})
+    assert response.headers['Location'].startswith('/web/projects')
+
+
+@pytest.mark.parametrize('target', ['https://evil.example/',
+                                    '//evil.example/web/', '/api/'])
+def test_login_ignores_other_sites(anon, target):
+    response = anon.post('/web/login', query_string={'next': target},
+                         data={'username': USERNAME, 'password': PASSWORD})
+    assert response.headers['Location'] == '/web/'
+
+
+def test_logout(client):
+    assert b'Log out' in client.get('/web/').data
+    response = client.post('/web/logout', follow_redirects=True)
+    assert b'logged out' in response.data
+    assert client.get('/web/').status_code == 302
+
+
+def test_cross_site_login_rejected(anon):
+    response = anon.post('/web/login',
+                         headers={'Sec-Fetch-Site': 'cross-site'},
+                         data={'username': USERNAME, 'password': PASSWORD})
+    assert response.status_code == 403
 
 
 def test_locked_when_no_password_configured(client):
     app.config['EDITOR_PASSWORD'] = None
-    response = client.get('/web/', headers=_login_header())
+    response = client.get('/web/')
     assert response.status_code == 503
 
 
 def test_home_page_loads(client):
-    response = client.get('/web/', headers=_login_header())
+    response = client.get('/web/')
     assert response.status_code == 200
     assert b'Projects' in response.data
     assert response.headers['Cache-Control'] == 'no-store'
@@ -115,7 +164,7 @@ def test_home_page_loads(client):
 def test_create_list_edit_delete(client):
     name = 'Web Test Volume'
     # Create.
-    response = client.post('/web/projects', headers=_login_header(),
+    response = client.post('/web/projects',
                            data={'name': name, 'type': pqry.COLLECTION},
                            follow_redirects=True)
     assert response.status_code == 200
@@ -126,16 +175,14 @@ def test_create_list_edit_delete(client):
     assert pqry.fetch_by_key(code)[pqry.USER] == USERNAME
 
     # Edit page shows the current name.
-    response = client.get(f'/web/projects/{code}/edit',
-                          headers=_login_header())
+    response = client.get(f'/web/projects/{code}/edit')
     assert name.encode() in response.data
 
     assert b'name="type"' not in response.data
     assert b'Edited volume (multi-author)' in response.data
 
     # A crafted request must not change the type, name, or author list.
-    response = client.post(f'/web/projects/{code}/edit',
-                           headers=_login_header(), follow_redirects=True,
+    response = client.post(f'/web/projects/{code}/edit', follow_redirects=True,
                            data={'name': 'Unexpected rename',
                                  'type': pqry.ESSAY, 'authors': 'Someone'})
     assert b'type cannot change' in response.data
@@ -143,26 +190,26 @@ def test_create_list_edit_delete(client):
     assert not pp.fetch_authors(code)
 
     new_name = 'Renamed Volume'
-    client.post(f'/web/projects/{code}/edit', headers=_login_header(),
+    client.post(f'/web/projects/{code}/edit',
                 data={'name': new_name})
     project = pqry.fetch_by_key(code)
     assert project[pqry.NAME] == new_name
     assert project[pqry.TYPE] == pqry.COLLECTION
 
     # Delete.
-    client.post(f'/web/projects/{code}/delete', headers=_login_header())
+    client.post(f'/web/projects/{code}/delete')
     assert pqry.fetch_by_key(code) is None
 
 
 def test_blank_name_shows_error(client):
-    response = client.post('/web/projects', headers=_login_header(),
+    response = client.post('/web/projects',
                            data={'name': '   ', 'type': pqry.ESSAY},
                            follow_redirects=True)
     assert b'non-empty' in response.data
 
 
 def test_bad_type_shows_error(client):
-    response = client.post('/web/projects', headers=_login_header(),
+    response = client.post('/web/projects',
                            data={'name': 'Bad Type', 'type': 'novel'},
                            follow_redirects=True)
     assert b'Invalid project type' in response.data
@@ -171,12 +218,12 @@ def test_bad_type_shows_error(client):
 
 def test_missing_project_redirects(client):
     response = client.get('/web/projects/doesnotexist/edit',
-                          headers=_login_header(), follow_redirects=True)
+                          follow_redirects=True)
     assert b'no longer exists' in response.data
 
 
 def test_cross_site_post_blocked(client):
-    headers = _login_header()
+    headers = {}
     headers['Origin'] = 'https://evil.example'
     response = client.post('/web/projects', headers=headers,
                            data={'name': 'Sneaky', 'type': pqry.ESSAY})
@@ -187,7 +234,7 @@ def test_cross_site_post_blocked(client):
 def test_same_origin_label_allowed_behind_proxy(client):
     # In Codespaces the browser's address differs from the server's,
     # but the browser still labels the form as same-origin.
-    headers = _login_header()
+    headers = {}
     headers['Origin'] = 'https://studious-robot-8002.app.github.dev'
     headers['Sec-Fetch-Site'] = 'same-origin'
     response = client.post('/web/projects', headers=headers,
@@ -199,7 +246,7 @@ def test_same_origin_label_allowed_behind_proxy(client):
 
 
 def test_cross_site_label_blocked(client):
-    headers = _login_header()
+    headers = {}
     headers['Sec-Fetch-Site'] = 'cross-site'
     response = client.post('/web/projects', headers=headers,
                            data={'name': 'Sneaky Two', 'type': pqry.ESSAY})
@@ -208,7 +255,7 @@ def test_cross_site_label_blocked(client):
 
 
 def test_create_journal_issue(client):
-    response = client.post('/web/projects', headers=_login_header(),
+    response = client.post('/web/projects',
                            data={'name': 'Spring Issue',
                                  'type': pqry.JOURNAL_ISSUE},
                            follow_redirects=True)
@@ -244,15 +291,13 @@ def test_edit_saves_author_list(client, project_code):
     try:
         # Blank lines and extra spaces are ignored.
         client.post(f'/web/projects/{project_code}/edit',
-                    headers=_login_header(),
                     data=_edit_form(project_code, f'  {zed}\n\n{ada}\n'))
         found = [author[people.NAME]
                  for author in pp.fetch_authors(project_code)]
         assert found == [ada, zed]
 
         # The edit page shows the saved authors, one per line.
-        response = client.get(f'/web/projects/{project_code}/edit',
-                              headers=_login_header())
+        response = client.get(f'/web/projects/{project_code}/edit')
         assert f'{ada}\n{zed}'.encode() in response.data
     finally:
         _delete_authors([zed, ada])
@@ -263,7 +308,6 @@ def test_edit_replaces_author_list(client, project_code):
     try:
         pp.set_authors(project_code, [keep, drop])
         client.post(f'/web/projects/{project_code}/edit',
-                    headers=_login_header(),
                     data=_edit_form(project_code, keep))
         found = [author[people.NAME]
                  for author in pp.fetch_authors(project_code)]
@@ -276,8 +320,7 @@ def test_edit_bad_author_saves_nothing(client, project_code):
     old_name = pqry.fetch_by_key(project_code)[pqry.NAME]
     data = _edit_form(project_code, 'x' * (people.MAX_NAME_LEN + 1))
     data['name'] = 'Should Not Save'
-    response = client.post(f'/web/projects/{project_code}/edit',
-                           headers=_login_header(), data=data,
+    response = client.post(f'/web/projects/{project_code}/edit', data=data,
                            follow_redirects=True)
     assert b'Person name must be' in response.data
     assert pqry.fetch_by_key(project_code)[pqry.NAME] == old_name
@@ -286,7 +329,7 @@ def test_edit_bad_author_saves_nothing(client, project_code):
 
 def test_create_goes_to_authors(client):
     name = f'Next Step {uuid4().hex[:8]}'
-    response = client.post('/web/projects', headers=_login_header(),
+    response = client.post('/web/projects',
                            data={'name': name, 'type': pqry.ESSAY})
     code = _codes_named(name)[0]
     try:
@@ -299,11 +342,11 @@ def test_create_goes_to_authors(client):
 
 def test_list_shows_authors(client, project_code):
     name = f'Shown {uuid4().hex[:8]}'
-    response = client.get('/web/projects', headers=_login_header())
+    response = client.get('/web/projects')
     assert b'No authors yet.' in response.data
     try:
         pp.set_authors(project_code, [name])
-        response = client.get('/web/projects', headers=_login_header())
+        response = client.get('/web/projects')
         assert f'<li>{name}</li>'.encode() in response.data
     finally:
         _delete_authors([name])
@@ -322,10 +365,10 @@ def test_contributors_page_for_multi_author_projects(client, proj_type):
     code = _new_project('Contributor Book', proj_type)
     try:
         # The projects list links to the project's Contributors page.
-        listing = client.get('/web/projects', headers=_login_header())
+        listing = client.get('/web/projects')
         url = f'/web/projects/{code}/contributors'
         assert url.encode() in listing.data
-        page = client.get(url, headers=_login_header())
+        page = client.get(url)
         assert page.status_code == 200
         assert b'Contributor Book' in page.data
         assert f'data-project="{code}"'.encode() in page.data
@@ -337,9 +380,9 @@ def test_no_contributors_page_for_solo_book(client):
     code = _new_project('Just Me', pqry.SOLO_BOOK)
     try:
         url = f'/web/projects/{code}/contributors'
-        listing = client.get('/web/projects', headers=_login_header())
+        listing = client.get('/web/projects')
         assert url.encode() not in listing.data
-        page = client.get(url, headers=_login_header(),
+        page = client.get(url,
                           follow_redirects=True)
         assert b'Only edited volumes and journal issues' in page.data
     finally:
@@ -348,12 +391,12 @@ def test_no_contributors_page_for_solo_book(client):
 
 def test_contributors_page_missing_project(client):
     page = client.get('/web/projects/doesnotexist/contributors',
-                      headers=_login_header(), follow_redirects=True)
+                      follow_redirects=True)
     assert b'no longer exists' in page.data
 @pytest.mark.parametrize('proj_type', pqry.MULTI_AUTHOR_TYPES)
 def test_create_volume_with_selected_components(client, proj_type):
     from projects.storage import project_directory
-    headers = _login_header()
+    headers = {}
     form = client.get('/web/projects', headers=headers)
     for field in pqry.REQUIREMENT_FIELDS:
         assert f'name="{field}"'.encode() in form.data
@@ -401,15 +444,15 @@ def _piece_url(code, person_id, piece):
     return f'/web/projects/{code}/authors/{person_id}/{piece}'
 
 
-def test_journal_manuscript_tracking(client):
+def test_journal_manuscript_tracking(client, anon):
     code = pqry.add({**pqry.TEST_SAMPLE, pqry.TYPE: pqry.JOURNAL_ISSUE})
     person = people.add('Journal Writer', [people.AUTHOR])
     pp.link(person, code, people.AUTHOR)
     page = f'/web/projects/{code}/manuscripts'
     action = f'/web/projects/{code}/authors/{person}/manuscript'
-    headers = _login_header()
+    headers = {}
     try:
-        assert client.get(page).status_code == 401
+        assert anon.get(page).status_code == 302
         assert b'Save a submission' in client.get(page, headers=headers).data
         materials.save_text(code, person, 'submission', 'A submission')
         assert b'Submitted' in client.get(page, headers=headers).data
@@ -429,7 +472,7 @@ def test_journal_manuscript_tracking(client):
 
 def test_materials_page_lists_authors_as_pending(client, volume):
     code, names, _ = volume
-    response = client.get(_materials_url(code), headers=_login_header())
+    response = client.get(_materials_url(code))
     assert response.status_code == 200
     for name in names:
         assert name.encode() in response.data
@@ -444,7 +487,7 @@ def _toc_upload(content, name='toc.md'):
 
 def test_toc_is_shared_with_the_contributor_editor(client, volume):
     code, _, _ = volume
-    response = client.post(_toc_url(code), headers=_login_header(),
+    response = client.post(_toc_url(code),
                            data=_toc_upload(b'# Contents\r\n\r\n1. Intro'),
                            content_type='multipart/form-data',
                            follow_redirects=True)
@@ -454,10 +497,9 @@ def test_toc_is_shared_with_the_contributor_editor(client, volume):
     assert toc.read(code) == expected
     # It is a markdown file in the project folder, not a project field.
     assert 'toc' not in pqry.fetch_by_key(code)
-    editor_view = client.get(f'/api/editor/projects/{code}/toc',
-                             headers=_login_header())
+    editor_view = client.get(f'/api/editor/projects/{code}/toc')
     assert editor_view.json == {'text': expected}
-    page = client.get(_materials_url(code), headers=_login_header())
+    page = client.get(_materials_url(code))
     assert b'1. Intro' in page.data
 
 
@@ -493,7 +535,7 @@ def _word_file(*paragraphs):
 def test_toc_word_file_is_converted_to_markdown(client, volume):
     code, _, _ = volume
     word = _word_file('Introduction', 'Chapter one')
-    response = client.post(_toc_url(code), headers=_login_header(),
+    response = client.post(_toc_url(code),
                            data=_toc_upload(word, 'Contents.DOCX'),
                            content_type='multipart/form-data',
                            follow_redirects=True)
@@ -502,12 +544,10 @@ def test_toc_word_file_is_converted_to_markdown(client, volume):
     assert 'Introduction' in saved and 'Chapter one' in saved
     # What is stored is a markdown text file, not the Word file.
     assert not saved.startswith('PK')
-    editor_view = client.get(f'/api/editor/projects/{code}/toc',
-                             headers=_login_header())
+    editor_view = client.get(f'/api/editor/projects/{code}/toc')
     assert editor_view.json == {'text': saved}
     # The contributor editor's endpoint takes Word files too.
     response = client.post(f'/api/editor/projects/{code}/toc',
-                           headers=_login_header(),
                            data=_toc_upload(_word_file('Second'), 'b.docx'),
                            content_type='multipart/form-data')
     assert response.status_code == 200
@@ -516,18 +556,18 @@ def test_toc_word_file_is_converted_to_markdown(client, volume):
 
 def test_toc_bad_word_files_are_rejected(client, volume):
     code, _, _ = volume
-    client.post(_toc_url(code), headers=_login_header(),
+    client.post(_toc_url(code),
                 data=_toc_upload(b'Keep'), content_type='multipart/form-data')
     url = f'/api/editor/projects/{code}/toc'
     bad = [b'this is not a zip file', _word_file(''), b'']
     for content in bad:
-        response = client.post(url, headers=_login_header(),
+        response = client.post(url,
                                data=_toc_upload(content, 'bad.docx'),
                                content_type='multipart/form-data')
         assert response.status_code == 400
         assert toc.read(code) == 'Keep'
     # The old binary .doc format is not accepted.
-    response = client.post(url, headers=_login_header(),
+    response = client.post(url,
                            data=_toc_upload(_word_file('x'), 'old.doc'),
                            content_type='multipart/form-data')
     assert response.status_code == 400
@@ -536,14 +576,14 @@ def test_toc_bad_word_files_are_rejected(client, volume):
 
 def test_toc_bad_uploads_are_rejected(client, volume):
     code, _, _ = volume
-    client.post(_toc_url(code), headers=_login_header(),
+    client.post(_toc_url(code),
                 data=_toc_upload(b'Keep'), content_type='multipart/form-data')
     bad = [(b'a' * 100_001, 'big.md', b'at most 100,000 characters'),
            (b'text', 'notes.txt', b'Choose a .md, .markdown or .docx'),
            (b'', 'empty.md', b'not empty'),
            (b'\xff\xfe\x00bad', 'bad.md', b'UTF-8')]
     for content, name, message in bad:
-        response = client.post(_toc_url(code), headers=_login_header(),
+        response = client.post(_toc_url(code),
                                data=_toc_upload(content, name),
                                content_type='multipart/form-data',
                                follow_redirects=True)
@@ -551,7 +591,7 @@ def test_toc_bad_uploads_are_rejected(client, volume):
         assert toc.read(code) == 'Keep'
     # No file at all, and a plain form field instead of a file.
     for data in ({}, {'toc': 'typed text'}):
-        response = client.post(_toc_url(code), headers=_login_header(),
+        response = client.post(_toc_url(code),
                                data=data, follow_redirects=True)
         assert b'Choose a markdown' in response.data
         assert toc.read(code) == 'Keep'
@@ -560,7 +600,7 @@ def test_toc_bad_uploads_are_rejected(client, volume):
 def test_editor_toc_upload_never_returns_500(client, volume):
     code, _, _ = volume
     url = f'/api/editor/projects/{code}/toc'
-    headers = _login_header()
+    headers = {}
     # JSON bodies, including a non-string "text", are refused cleanly.
     for body in ({'text': 5}, {'text': ['a']}, {'text': None}):
         response = client.post(url, headers=headers, json=body)
@@ -580,23 +620,23 @@ def test_fill_in_and_edit_a_piece(client, volume):
     code, names, ids = volume
     person = ids[names[0]]
     url = _piece_url(code, person, 'bio')
-    assert client.get(url, headers=_login_header()).status_code == 200
+    assert client.get(url).status_code == 200
     # Only saving marks the piece received, not just looking.
     assert pp.fetch_author_status(code, person)['Bio'] is False
 
-    response = client.post(url, headers=_login_header(),
+    response = client.post(url,
                            data={'text': 'Ada writes.\r\nSecond line.'},
                            follow_redirects=True)
     assert b'Saved biography' in response.data
     assert pp.fetch_author_status(code, person)['Bio'] is True
     assert (materials.read_text(code, person, 'bio')
             == 'Ada writes.\nSecond line.')
-    assert b'Ada writes.' in client.get(url, headers=_login_header()).data
+    assert b'Ada writes.' in client.get(url).data
 
     # Saving again replaces the text.
-    client.post(url, headers=_login_header(), data={'text': 'New bio'})
+    client.post(url, data={'text': 'New bio'})
     assert materials.read_text(code, person, 'bio') == 'New bio'
-    overview = client.get(_materials_url(code), headers=_login_header())
+    overview = client.get(_materials_url(code))
     assert b'Received' in overview.data
 
 
@@ -605,7 +645,7 @@ def test_authors_have_separate_materials(client, volume):
     texts = ['First address', 'Second address']
     for name, text in zip(names, texts):
         client.post(_piece_url(code, ids[name], 'address'),
-                    headers=_login_header(), data={'text': text})
+                    data={'text': text})
     for name, text in zip(names, texts):
         assert materials.read_text(code, ids[name], 'address') == text
 
@@ -614,7 +654,7 @@ def test_blank_text_is_rejected(client, volume):
     code, names, ids = volume
     person = ids[names[0]]
     response = client.post(_piece_url(code, person, 'bio'),
-                           headers=_login_header(), data={'text': '   '})
+                           data={'text': '   '})
     assert response.status_code == 400
     assert b'Enter some text' in response.data
     assert pp.fetch_author_status(code, person)['Bio'] is False
@@ -628,7 +668,6 @@ def test_storage_failure_keeps_what_was_typed(client, volume, monkeypatch):
 
     monkeypatch.setattr(materials, '_write', fail)
     response = client.post(_piece_url(code, ids[names[0]], 'bio'),
-                           headers=_login_header(),
                            data={'text': 'Typed bio'})
     assert response.status_code == 500
     assert b'Could not save' in response.data
@@ -637,30 +676,28 @@ def test_storage_failure_keeps_what_was_typed(client, volume, monkeypatch):
 
 def test_unknown_piece_and_non_author(client, volume):
     code, names, ids = volume
-    response = client.get(_piece_url(code, ids[names[0]], 'nonsense'),
-                          headers=_login_header())
+    response = client.get(_piece_url(code, ids[names[0]], 'nonsense'))
     assert response.status_code == 404
     response = client.get(_piece_url(code, 'f' * 32, 'bio'),
-                          headers=_login_header(), follow_redirects=True)
+                          follow_redirects=True)
     assert b'not an author' in response.data
 
 
 def test_materials_only_for_edited_volumes(client, project_code):
-    response = client.get(_materials_url(project_code),
-                          headers=_login_header(), follow_redirects=True)
+    response = client.get(_materials_url(project_code), follow_redirects=True)
     assert b'only for edited volumes' in response.data
 
 
 def test_materials_for_missing_project(client):
     response = client.get(_materials_url('doesnotexist'),
-                          headers=_login_header(), follow_redirects=True)
+                          follow_redirects=True)
     assert b'no longer exists' in response.data
 
 
-def test_materials_need_login_and_same_site_posts(client, volume):
+def test_materials_need_login_and_same_site_posts(client, anon, volume):
     code, names, ids = volume
-    assert client.get(_materials_url(code)).status_code == 401
-    headers = _login_header()
+    assert anon.get(_materials_url(code)).status_code == 302
+    headers = {}
     headers['Sec-Fetch-Site'] = 'cross-site'
     response = client.post(_toc_url(code), headers=headers,
                            data=_toc_upload(b'Sneaky'),
@@ -676,21 +713,20 @@ def test_materials_need_login_and_same_site_posts(client, volume):
 def test_list_links_to_materials_for_volumes_only(client, volume,
                                                   project_code):
     code, _, _ = volume
-    response = client.get('/web/projects', headers=_login_header())
+    response = client.get('/web/projects')
     assert _materials_url(code).encode() in response.data
     assert _materials_url(project_code).encode() not in response.data
 
 
 def test_edit_links_to_materials_for_multi_author_projects(client, volume):
     code, _, _ = volume
-    response = client.get(f'/web/projects/{code}/edit', headers=_login_header())
+    response = client.get(f'/web/projects/{code}/edit')
     assert _materials_url(code).encode() in response.data
 
 
 def test_fixed_type_note_is_a_pop_up(client, project_code):
     # The note is in a tooltip on the project type, not a line of its own.
-    response = client.get(f'/web/projects/{project_code}/edit',
-                          headers=_login_header())
+    response = client.get(f'/web/projects/{project_code}/edit')
     assert response.status_code == 200
     page = response.data.decode()
     assert 'role="tooltip">The type is fixed.' in page
@@ -704,35 +740,34 @@ def test_progress_filters_and_links(client, volume):
     pqry.update(code, {'requires_bio': True})
     for piece in ('bio', 'submission'):
         pp.mark_received(code, ids[names[0]], piece)
-    response = client.get(url, headers=_login_header())
+    response = client.get(url)
     assert response.status_code == 200
     assert b'2 of 4 required items received' in response.data
     assert b'1 of 2 authors' in response.data
     assert _piece_url(code, ids[names[1]], 'submission').encode() in response.data
     assert _piece_url(code, ids[names[1]], 'abstract').encode() not in response.data
-    filtered = client.get(url + '?missing=1', headers=_login_header())
+    filtered = client.get(url + '?missing=1')
     assert names[0].encode() not in filtered.data
     assert names[1].encode() in filtered.data
     assert b'2 of 4 required items received' in filtered.data
     for piece in ('bio', 'submission'):
         pp.mark_received(code, ids[names[1]], piece)
     assert b'No missing required items' in client.get(
-        url + '?missing=1', headers=_login_header()).data
+        url + '?missing=1').data
     for page in ('/web/projects', f'/web/projects/{code}/edit',
                  _materials_url(code)):
-        assert url.encode() in client.get(page, headers=_login_header()).data
+        assert url.encode() in client.get(page).data
 
 
-def test_progress_access_and_empty_state(client, volume, project_code):
+def test_progress_access_and_empty_state(client, anon, volume,
+                                         project_code):
     code, _, _ = volume
     url = f'/web/projects/{code}/progress'
-    assert client.get(url).status_code == 401
-    assert client.get('/web/projects/missing/progress',
-                      headers=_login_header()).status_code == 302
-    assert client.get(f'/web/projects/{project_code}/progress',
-                      headers=_login_header()).status_code == 302
+    assert anon.get(url).status_code == 302
+    assert client.get('/web/projects/missing/progress').status_code == 302
+    assert client.get(f'/web/projects/{project_code}/progress').status_code == 302
     pp.set_authors(code, [])
-    response = client.get(url, headers=_login_header())
+    response = client.get(url)
     assert b'No authors yet' in response.data
     assert b'0 of 0 required items received' in response.data
 
@@ -755,7 +790,6 @@ def test_saving_authors_shows_new_logins_once(client, project_code):
     ada, sam = f'Ada {uuid4().hex[:8]}', f'Sam {uuid4().hex[:8]}'
     try:
         response = client.post(f'/web/projects/{project_code}/edit',
-                               headers=_login_header(),
                                data=_edit_form(project_code,
                                                f'{ada}\n{sam}'))
         # The page lists both new logins with working temp passwords.
@@ -770,7 +804,6 @@ def test_saving_authors_shows_new_logins_once(client, project_code):
 
         # Saving again makes no new logins, so nothing is shown again.
         response = client.post(f'/web/projects/{project_code}/edit',
-                               headers=_login_header(),
                                data=_edit_form(project_code,
                                                f'{ada}\n{sam}'))
         assert response.status_code == 302
@@ -816,3 +849,10 @@ def test_authors_api_returns_new_logins(client, project_code):
         assert response.json['new_logins'] == []
     finally:
         _delete_logins([name])
+
+
+def test_web_login_also_opens_editor_api(anon):
+    """The contributor page's scripts work without the Basic Auth popup."""
+    assert anon.get('/api/contributors').status_code == 401
+    anon.post('/web/login', data={'username': USERNAME, 'password': PASSWORD})
+    assert anon.get('/api/contributors').status_code == 200

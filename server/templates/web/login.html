@@ -1,0 +1,14 @@
+{% extends "web/base.html" %}
+{% block title %}Log in{% endblock %}
+{% block content %}
+  <h1>Log in</h1>
+  <form class="panel" method="post">
+    <label for="username">Username</label>
+    <input id="username" name="username" value="{{ username or '' }}"
+           autocomplete="username" required autofocus>
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password"
+           autocomplete="current-password" required>
+    <button class="primary" type="submit">Log in</button>
+  </form>
+{% endblock %}

@@ -10,9 +10,14 @@
 <body>
   <header class="masthead">
     <a class="brand" href="{{ url_for('web.home') }}">Writer's Workbench</a>
+    {% if session.user %}
     <nav aria-label="Main">
       <a href="{{ url_for('web.project_list') }}">Projects</a>
+      <form method="post" action="{{ url_for('web.logout') }}">
+        <button type="submit">Log out</button>
+      </form>
     </nav>
+    {% endif %}
   </header>
   <main>
     {# Show any messages saved with flash(), like "Created project". #}

@@ -2,12 +2,12 @@
 from secrets import compare_digest
 from pathlib import Path
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, current_app, jsonify, request, session
 from werkzeug.exceptions import HTTPException
 
 from projects import toc
 from server.project_handler import ContributorStore, ProjectContributorStore
-from server.web import same_site_request
+from server.web import SESSION_USER, same_site_request
 
 
 editor = Blueprint('editor', __name__, template_folder='templates')
@@ -41,7 +41,11 @@ def editor_login_problem():
         return jsonify(error='Editor access is not configured.'), 503
     auth = request.authorization
     username = current_app.config['EDITOR_USERNAME']
-    if (auth is None or auth.type != 'basic'
+    # Someone logged in through the web login page (the contributor
+    # page's scripts call these endpoints) doesn't need Basic Auth too.
+    if SESSION_USER in session:
+        pass
+    elif (auth is None or auth.type != 'basic'
             or not compare_digest((auth.username or '').encode(),
                                   username.encode())
             or not compare_digest((auth.password or '').encode(),

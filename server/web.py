@@ -12,7 +12,7 @@ page, which already uses "/".
 from secrets import compare_digest
 
 from flask import (Blueprint, abort, current_app, flash, redirect,
-                   render_template, request, url_for)
+                   render_template, request, session, url_for)
 
 from projects import manuscript, progress
 from projects import materials, toc
@@ -43,43 +43,81 @@ web = Blueprint('web', __name__, url_prefix='/web',
                 template_folder='templates')
 
 
+# The session cookie remembers who logged in under this key.
+SESSION_USER = 'user'
+
+
 @web.before_request
 def require_login():
     """
-    Runs before every page in this file and asks for a username and
-    password.
+    Runs before every page in this file. Anyone who hasn't logged in is
+    sent to the login page (issue #54).
 
-    For now we reuse the same shared login as the contributor editor
-    (WRITERS_EDITOR_USERNAME / WRITERS_EDITOR_PASSWORD). Real per-user
-    login can replace this once the user data endpoints (#2) are done.
+    For now the login page checks the same shared login as the contributor
+    editor (WRITERS_EDITOR_USERNAME / WRITERS_EDITOR_PASSWORD). Real
+    per-user login can replace that later.
     """
     # If no password was set up, lock the pages instead of leaving them
     # open to anyone.
-    password = current_app.config.get('EDITOR_PASSWORD')
-    if not password:
+    if not current_app.config.get('EDITOR_PASSWORD'):
         return 'Web interface login is not configured.', 503
-
-    # request.authorization holds whatever the browser's login popup sent.
-    # compare_digest checks the text in a way that doesn't leak hints
-    # about how close a wrong guess was.
-    auth = request.authorization
-    username = current_app.config['EDITOR_USERNAME']
-    if (auth is None or auth.type != 'basic'
-            or not compare_digest((auth.username or '').encode(),
-                                  username.encode())
-            or not compare_digest((auth.password or '').encode(),
-                                  password.encode())):
-        # 401 plus this header makes the browser show its login popup.
-        return ('Login required.', 401,
-                {'WWW-Authenticate': 'Basic realm="Writer\'s Workbench", '
-                                     'charset="UTF-8"'})
 
     # For form submissions, only accept ones that came from our own site,
     # so another website can't trick a logged-in browser into deleting
-    # projects.
+    # projects (or logging in or out).
     if request.method == 'POST' and not same_site_request():
         return 'Cross-site form submissions are not allowed.', 403
+
+    if request.endpoint != 'web.login' and SESSION_USER not in session:
+        return redirect(url_for('web.login', next=request.full_path))
     return None
+
+
+def _check_login(username, password):
+    """
+    Whether these match the shared login. compare_digest checks the text
+    in a way that doesn't leak hints about how close a wrong guess was.
+    """
+    return (compare_digest(username.encode(),
+                           current_app.config['EDITOR_USERNAME'].encode())
+            and compare_digest(password.encode(),
+                               current_app.config['EDITOR_PASSWORD'].encode()))
+
+
+def _safe_next():
+    """
+    Where to go after logging in. Only pages on this site are allowed, so
+    a link can't use our login page to send someone to another website.
+    """
+    target = request.args.get('next', '')
+    if target.startswith('/web/') and not target.startswith('//'):
+        return target
+    return url_for('web.home')
+
+
+@web.route('/login', methods=['GET', 'POST'])
+def login():
+    """Show the login form, and log in when it is submitted."""
+    if request.method == 'POST':
+        username = request.form.get('username', '')
+        if _check_login(username, request.form.get('password', '')):
+            # Start a fresh session so nothing from before login carries over.
+            session.clear()
+            session[SESSION_USER] = username
+            return redirect(_safe_next())
+        flash('Wrong username or password.', 'error')
+        return render_template('web/login.html', username=username), 401
+    if SESSION_USER in session:
+        return redirect(_safe_next())
+    return render_template('web/login.html')
+
+
+@web.post('/logout')
+def logout():
+    """Forget the login and go back to the login page."""
+    session.clear()
+    flash('You have been logged out.', 'success')
+    return redirect(url_for('web.login'))
 
 
 def same_site_request():
