@@ -349,11 +349,18 @@ def test_editor_disabled_without_password(editor_client, monkeypatch):
     assert editor_client.get('/api/contributors').status_code == 503
 
 
-def test_wrong_editor_password_cannot_write(editor_client):
-    token = b64encode(b'editor:wrong').decode()
+@pytest.mark.parametrize('credentials', [
+    'editor:wrong', 'wrong:test-editor-password'])
+def test_wrong_editor_password_cannot_write(editor_client, credentials):
+    token = b64encode(credentials.encode()).decode()
+    before = editor_client.get('/api/contributors').json
     response = editor_client.post('/api/contributors', json={'name': 'Ada'},
                                   headers={'Authorization': f'Basic {token}'})
-    assert response.status_code == 401
+    assert response.status_code == 403
+    assert response.json == {'error': 'Invalid username or password.'}
+    assert 'WWW-Authenticate' not in response.headers
+    assert response.headers['Cache-Control'] == 'no-store'
+    assert editor_client.get('/api/contributors').json == before
 
 
 def test_cross_origin_write_rejected(editor_client):

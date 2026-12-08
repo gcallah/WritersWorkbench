@@ -50,6 +50,9 @@ def editor_login_problem():
                                   username.encode())
             or not compare_digest((auth.password or '').encode(),
                                   password.encode())):
+        if auth is not None and auth.type == 'basic':
+            # A rejected credential should show an error, not another popup.
+            return jsonify(error='Invalid username or password.'), 403
         return (jsonify(error='Editor authentication required.'), 401,
                 {'WWW-Authenticate': 'Basic realm="Writer\'s Workbench", '
                                      'charset="UTF-8"'})
