@@ -64,3 +64,13 @@ h3 { font-size: 16px; margin: 0 0 8px; }
 .status { font-size: 13px; }
 .status.done { color: var(--accent); }
 .status.pending { color: var(--muted); }
+
+/* Make the main navigation links look clickable. */
+nav a { padding: 8px 14px; border: 1px solid var(--accent); border-radius: 6px; color: var(--accent); font-weight: 600; text-decoration: none; }
+nav a:hover { background: var(--accent); color: #fff; }
+nav a:focus-visible { background: var(--accent); color: #fff; outline: 3px solid #bf7950; outline-offset: 2px; }
+
+/* Home page cards: accent-colored title with an arrow. */
+.card h2 { color: var(--accent); }
+.card h2::after { content: " \2192"; }
+.card:hover h2 { text-decoration: underline; }
