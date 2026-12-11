@@ -12,7 +12,12 @@
     <a class="brand" href="{{ url_for('web.home') }}">Writer's Workbench</a>
     {% if session.user %}
     <nav aria-label="Main">
-      <a href="{{ url_for('web.project_list') }}">Projects</a>
+      {# Authors only get their own page; the editor gets everything. #}
+      {% if session.role == 'author' %}
+        <a href="{{ url_for('web.my_work') }}">My work</a>
+      {% else %}
+        <a href="{{ url_for('web.project_list') }}">Projects</a>
+      {% endif %}
       <form method="post" action="{{ url_for('web.logout') }}">
         <button type="submit">Log out</button>
       </form>

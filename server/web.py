@@ -19,6 +19,7 @@ from projects import materials, toc
 import projects.person_project as pp
 import projects.people as people
 import projects.query as pqry
+import users.query as uqry
 
 # The edit form's box where the editor types one author per line.
 AUTHORS_FIELD = 'authors'
@@ -43,8 +44,43 @@ web = Blueprint('web', __name__, url_prefix='/web',
                 template_folder='templates')
 
 
-# The session cookie remembers who logged in under this key.
+# The session cookie remembers who logged in under these keys.
 SESSION_USER = 'user'
+# "editor" for the shared editor login, "author" for an author's own login.
+SESSION_ROLE = 'role'
+# For authors only: their login's id and their id in the People table.
+SESSION_USER_ID = 'user_id'
+SESSION_PERSON = 'person_id'
+
+EDITOR_ROLE = 'editor'
+AUTHOR_ROLE = 'author'
+
+# The only pages an author may open. Everything else is for the editor.
+AUTHOR_PAGES = {
+    'web.home', 'web.login', 'web.logout', 'web.my_work',
+    'web.change_password', 'web.author_piece', 'web.author_piece_save',
+    'web.chapter_upload',
+}
+
+# New passwords must be at least this long.
+MIN_PASSWORD_LENGTH = 8
+
+
+def is_editor():
+    """True if whoever is logged in used the shared editor login."""
+    return session.get(SESSION_ROLE) == EDITOR_ROLE
+
+
+def is_author():
+    """True if whoever is logged in is an author using their own login."""
+    return session.get(SESSION_ROLE) == AUTHOR_ROLE
+
+
+def _home_for_role():
+    """Where to send someone: authors to My work, the editor to Projects."""
+    if is_author():
+        return url_for('web.my_work')
+    return url_for('web.project_list')
 
 
 @web.before_request
@@ -68,8 +104,51 @@ def require_login():
     if request.method == 'POST' and not same_site_request():
         return 'Cross-site form submissions are not allowed.', 403
 
-    if request.endpoint != 'web.login' and SESSION_USER not in session:
+    if request.endpoint == 'web.login':
+        return None
+    if SESSION_USER not in session:
         return redirect(url_for('web.login', next=request.full_path))
+    if is_editor():
+        # The editor can open every page.
+        return None
+    return _author_gate()
+
+
+def _author_gate():
+    """
+    Decides what a logged-in author may open. Authors can only see their
+    own "My work" page and their own pieces, never the editor's pages or
+    other authors' pieces.
+    """
+    # Look the login up again every time, so a deleted login, or one
+    # that doesn't match its person anymore, is logged out right away.
+    # (Sessions from before roles existed have no role and end up here
+    # too, so they're just asked to log in again.)
+    user_id = session.get(SESSION_USER_ID)
+    user = uqry.fetch_by_key(user_id) if user_id else None
+    if (not is_author() or user is None
+            or user.get(uqry.PERSON_ID) != session.get(SESSION_PERSON)):
+        session.clear()
+        flash('Please log in again.', 'error')
+        return redirect(url_for('web.login'))
+
+    # Someone still on their temporary password must choose a new one
+    # before doing anything else.
+    if (user.get(uqry.MUST_CHANGE_PASSWORD)
+            and request.endpoint not in ('web.change_password',
+                                         'web.logout')):
+        return redirect(url_for('web.change_password'))
+
+    if request.endpoint not in AUTHOR_PAGES:
+        flash('That page is only for editors.', 'error')
+        return redirect(url_for('web.my_work'))
+
+    # Pages about one author's pieces have that author's id in the
+    # address. Authors may only open their own.
+    person_id = (request.view_args or {}).get('person_id')
+    if person_id is not None and person_id != session[SESSION_PERSON]:
+        flash('You can only open your own pieces.', 'error')
+        return redirect(url_for('web.my_work'))
     return None
 
 
@@ -100,11 +179,26 @@ def login():
     """Show the login form, and log in when it is submitted."""
     if request.method == 'POST':
         username = request.form.get('username', '')
-        if _check_login(username, request.form.get('password', '')):
+        password = request.form.get('password', '')
+        if _check_login(username, password):
             # Start a fresh session so nothing from before login carries over.
             session.clear()
             session[SESSION_USER] = username
+            session[SESSION_ROLE] = EDITOR_ROLE
             return redirect(_safe_next())
+        # Not the editor, so maybe an author with their own login.
+        user = uqry.check_login(username, password)
+        if user is not None and user.get(uqry.PERSON_ID):
+            session.clear()
+            session[SESSION_USER] = user[uqry.USERNAME]
+            session[SESSION_ROLE] = AUTHOR_ROLE
+            session[SESSION_USER_ID] = user[uqry.ID]
+            session[SESSION_PERSON] = user[uqry.PERSON_ID]
+            if user.get(uqry.MUST_CHANGE_PASSWORD):
+                flash('Welcome! Please choose your own password to replace '
+                      'the temporary one.', 'success')
+                return redirect(url_for('web.change_password'))
+            return redirect(url_for('web.my_work'))
         flash('Wrong username or password.', 'error')
         return render_template('web/login.html', username=username), 401
     if SESSION_USER in session:
@@ -162,6 +256,8 @@ def _project_or_none(code):
 @web.get('/')
 def home():
     """The landing page, with a link to the projects page."""
+    if is_author():
+        return redirect(url_for('web.my_work'))
     return render_template('web/home.html')
 
 
@@ -402,18 +498,28 @@ def _fill_in_target(code, person_id, piece):
         abort(404)
     project = _multi_author_project(code)
     if project is None:
-        return None, None, redirect(url_for('web.project_list'))
+        return None, None, redirect(_home_for_role())
     person = _author_or_none(code, person_id)
     if person is None:
         flash('That person is not an author on this project.', 'error')
-        return None, None, redirect(url_for('web.project_materials',
-                                            code=code))
+        return None, None, redirect(_after_piece_url(code))
     return project, person, None
+
+
+def _after_piece_url(code):
+    """
+    Where to go after an author's piece is saved: back to My work for
+    the author, or the project's Materials page for the editor.
+    """
+    if is_author():
+        return url_for('web.my_work')
+    return url_for('web.project_materials', code=code)
 
 
 def _render_piece(project, person, piece, text, status=200):
     return render_template('web/author_piece.html', project=project,
                            person=person, piece=piece,
+                           back_url=_after_piece_url(project[pqry.CODE]),
                            label=PIECE_LABELS.get(piece, piece), text=text,
                            max_text=materials.MAX_TEXT_LENGTH), status
 
@@ -446,7 +552,7 @@ def author_piece_save(code, person_id, piece):
         return _render_piece(project, person, piece, text, 500)
     label = PIECE_LABELS.get(piece, piece).lower()
     flash(f'Saved {label} for {person[people.NAME]}.', 'success')
-    return redirect(url_for('web.project_materials', code=code))
+    return redirect(_after_piece_url(code))
 
 
 @web.get('/projects/<code>/progress')
@@ -530,3 +636,80 @@ def chapter_upload(code, person_id):
         flash('Chapter uploaded. Original preserved and Markdown versioned.',
               'success')
     return redirect(here)
+
+
+# --- Author logins (issue: connect author accounts to the login page) ---
+
+@web.get('/my-work')
+def my_work():
+    """
+    An author's own page: every project they're an author on, and which
+    of their pieces (bio, submission...) have been received so far.
+    """
+    if not is_author():
+        # The editor has the full Projects page instead.
+        return redirect(url_for('web.project_list'))
+    person_id = session[SESSION_PERSON]
+    person = people.fetch_by_key(person_id)
+    my_projects = []
+    for code in pp.fetch_projects(person_id, people.AUTHOR):
+        project = pqry.fetch_by_key(code)
+        # Only edited volumes and journal issues collect authors' pieces.
+        if project is None or not pqry.is_multi_author(project[pqry.TYPE]):
+            continue
+        my_projects.append({
+            'project': project,
+            'pieces': _piece_rows(project,
+                                  pp.fetch_author_status(code, person_id)),
+        })
+    my_projects.sort(key=lambda item: item['project'][pqry.NAME].casefold())
+    return render_template('web/my_work.html', person=person,
+                           projects=my_projects)
+
+
+def _password_problem(user_id, current, new, again):
+    """
+    Checks a password change. Returns what's wrong, or None if it's fine.
+    """
+    if not uqry.check_password(user_id, current):
+        return 'Your current password is wrong.'
+    if new != again:
+        return "The two new passwords don't match."
+    if len(new) < MIN_PASSWORD_LENGTH:
+        return (f'Your new password must be at least {MIN_PASSWORD_LENGTH} '
+                'characters.')
+    if new == current:
+        return 'Choose a password different from your current one.'
+    return None
+
+
+@web.route('/change-password', methods=['GET', 'POST'])
+def change_password():
+    """
+    Lets an author replace their password. Authors on a temporary
+    password are sent here right after logging in.
+    """
+    if not is_author():
+        # The shared editor password comes from WRITERS_EDITOR_PASSWORD.
+        flash('The editor password is set when the server starts.', 'error')
+        return redirect(url_for('web.home'))
+    user_id = session[SESSION_USER_ID]
+    must_change = bool(uqry.fetch_by_key(user_id).get(
+        uqry.MUST_CHANGE_PASSWORD))
+    if request.method == 'POST':
+        new = request.form.get('new_password', '')
+        problem = _password_problem(
+            user_id, request.form.get('current_password', ''), new,
+            request.form.get('new_password_again', ''))
+        if problem is not None:
+            flash(problem, 'error')
+            return render_template('web/change_password.html',
+                                   must_change=must_change,
+                                   min_length=MIN_PASSWORD_LENGTH), 400
+        # update() also clears the "must change" flag.
+        uqry.update(user_id, {uqry.PASSWORD: new})
+        flash('Your password has been changed.', 'success')
+        return redirect(url_for('web.my_work'))
+    return render_template('web/change_password.html',
+                           must_change=must_change,
+                           min_length=MIN_PASSWORD_LENGTH)

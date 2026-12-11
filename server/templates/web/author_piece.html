@@ -1,7 +1,7 @@
 {% extends "web/base.html" %}
 {% block title %}{{ label }} for {{ person.name }}{% endblock %}
 {% block content %}
-  <p><a href="{{ url_for('web.project_materials', code=project.code) }}">&larr; Back to {{ project.name }}</a></p>
+  <p><a href="{{ back_url }}">&larr; Back</a></p>
   <h1>{{ label }}: {{ person.name }}</h1>
   {% if piece == 'submission' %}
   <form class="panel wide" method="post" enctype="multipart/form-data" action="{{ url_for('web.chapter_upload', code=project.code, person_id=person.id) }}">
