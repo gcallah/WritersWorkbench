@@ -189,6 +189,28 @@ def make_username(name):
     return username
 
 
+@needs_users_cache
+def fetch_by_username(username):
+    """Return the login with this username (no password fields), or None."""
+    if not isinstance(username, str) or not username.strip():
+        return None
+    found = get_cache(COLLECT).fetch_by_fld_val(USERNAME, username.strip())
+    for user in found.values():
+        return _without_password(user)
+    return None
+
+
+def check_login(username, password):
+    """
+    Used by the login page: returns the user (without password fields)
+    if this username and password match an account, otherwise None.
+    """
+    user = fetch_by_username(username)
+    if user is None or not check_password(user[ID], password):
+        return None
+    return user
+
+
 def create_author_login(person_id, name):
     """
     Give this person (an author) a login with a temporary password, if

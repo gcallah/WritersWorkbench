@@ -885,3 +885,188 @@ def test_chapter_upload_and_history(client, anon, volume):
     assert response.status_code == 200
     assert chapters._git(history, 'rev-list', '--count', 'HEAD').strip() == '2'
     assert materials.read_text(code, person, 'submission') == '# Revised chapter'
+
+
+# --- Authors logging in with their own accounts ---
+
+NEW_PASSWORD = 'my-own-password-1'
+
+
+@pytest.fixture
+def author_logins(anon):
+    """
+    An edited volume with two authors who each have a login. Gives back
+    (code, [(name, person_id, login), ...]); each login dict has the
+    username and temporary password.
+    """
+    import users.query as uqry
+    code = pqry.add({**pqry.TEST_SAMPLE, pqry.TYPE: pqry.COLLECTION})
+    names = [f'Writer {uuid4().hex[:8]}', f'Other {uuid4().hex[:8]}']
+    pp.set_authors(code, names)
+    logins = {login[uqry.NAME]: login
+              for login in pp.create_author_logins(code)}
+    authors = [(name, next(iter(people.fetch_by_name(name))), logins[name])
+               for name in names]
+    yield code, authors
+    _delete_logins(names)
+    if pqry.is_valid(code):
+        pqry.delete(code)
+
+
+def _log_in(username, password):
+    """A fresh fake browser that logs in. Gives back (browser, response)."""
+    browser = app.test_client()
+    response = browser.post('/web/login', data={'username': username,
+                                                'password': password})
+    return browser, response
+
+
+def _author_browser(login):
+    """A browser logged in as this author, past the password change."""
+    browser, _ = _log_in(login['username'], login['temp_password'])
+    response = browser.post('/web/change-password', data={
+        'current_password': login['temp_password'],
+        'new_password': NEW_PASSWORD,
+        'new_password_again': NEW_PASSWORD})
+    assert response.status_code == 302
+    return browser
+
+
+def test_author_first_login_must_change_password(author_logins):
+    _, authors = author_logins
+    login = authors[0][2]
+    browser, response = _log_in(login['username'], login['temp_password'])
+    assert response.headers['Location'].endswith('/web/change-password')
+    # Every other page sends them back until they choose a password.
+    response = browser.get('/web/my-work')
+    assert response.headers['Location'].endswith('/web/change-password')
+    page = browser.get('/web/change-password')
+    assert b'temporary password' in page.data
+
+
+def test_author_changes_password_then_sees_my_work(author_logins):
+    import users.query as uqry
+    code, authors = author_logins
+    name, _, login = authors[0]
+    browser = _author_browser(login)
+    page = browser.get('/web/my-work')
+    assert page.status_code == 200
+    assert name.encode() in page.data
+    assert pqry.fetch_by_key(code)[pqry.NAME].encode() in page.data
+    assert b'Biography' in page.data
+    # The flag is cleared, the new password works, the temp one doesn't.
+    assert uqry.fetch_by_key(login['id'])[uqry.MUST_CHANGE_PASSWORD] is False
+    assert _log_in(login['username'], NEW_PASSWORD)[1].status_code == 302
+    assert _log_in(login['username'],
+                   login['temp_password'])[1].status_code == 401
+
+
+@pytest.mark.parametrize('current, new, again, message', [
+    ('wrong-password', NEW_PASSWORD, NEW_PASSWORD, b'current password is'),
+    (None, NEW_PASSWORD, 'something-else', b"don&#39;t match"),
+    (None, 'short', 'short', b'at least 8 characters'),
+    (None, None, None, b'different from your current'),
+])
+def test_bad_password_changes_are_rejected(author_logins, current, new,
+                                           again, message):
+    import users.query as uqry
+    _, authors = author_logins
+    login = authors[0][2]
+    temp = login['temp_password']
+    browser, _ = _log_in(login['username'], temp)
+    response = browser.post('/web/change-password', data={
+        'current_password': current or temp,
+        'new_password': new or temp,
+        'new_password_again': again or temp})
+    assert response.status_code == 400
+    assert message in response.data
+    # Nothing changed: still on the temporary password.
+    assert uqry.fetch_by_key(login['id'])[uqry.MUST_CHANGE_PASSWORD] is True
+    assert uqry.check_password(login['id'], temp)
+
+
+def test_author_can_save_their_own_piece(author_logins):
+    code, authors = author_logins
+    _, person_id, login = authors[0]
+    browser = _author_browser(login)
+    url = _piece_url(code, person_id, 'bio')
+    assert browser.get(url).status_code == 200
+    response = browser.post(url, data={'text': 'I write things.'})
+    # Back to My work, not the editor's Materials page.
+    assert response.headers['Location'].endswith('/web/my-work')
+    assert materials.read_text(code, person_id, 'bio') == 'I write things.'
+    assert b'Received' in browser.get('/web/my-work').data
+
+
+def test_author_cannot_open_another_authors_piece(author_logins):
+    code, authors = author_logins
+    login = authors[0][2]
+    other_id = authors[1][1]
+    browser = _author_browser(login)
+    url = _piece_url(code, other_id, 'bio')
+    response = browser.get(url)
+    assert response.headers['Location'].endswith('/web/my-work')
+    response = browser.post(url, data={'text': 'Sneaky'})
+    assert response.headers['Location'].endswith('/web/my-work')
+    assert materials.read_text(code, other_id, 'bio') == ''
+
+
+@pytest.mark.parametrize('page', [
+    '/web/projects', '/web/projects/{code}/edit',
+    '/web/projects/{code}/materials', '/web/projects/{code}/progress',
+    '/web/projects/{code}/contributors',
+])
+def test_author_cannot_open_editor_pages(author_logins, page):
+    code, authors = author_logins
+    browser = _author_browser(authors[0][2])
+    response = browser.get(page.format(code=code))
+    assert response.status_code == 302
+    assert response.headers['Location'].endswith('/web/my-work')
+
+
+def test_author_cannot_delete_or_edit_projects(author_logins):
+    code, authors = author_logins
+    browser = _author_browser(authors[0][2])
+    name = pqry.fetch_by_key(code)[pqry.NAME]
+    browser.post(f'/web/projects/{code}/delete')
+    browser.post(f'/web/projects/{code}/edit', data={'name': 'Hijacked',
+                                                     'authors': ''})
+    assert pqry.fetch_by_key(code)[pqry.NAME] == name
+    assert len(pp.fetch_authors(code)) == 2
+
+
+def test_author_cannot_use_editor_apis(author_logins):
+    code, authors = author_logins
+    browser = _author_browser(authors[0][2])
+    response = browser.get('/api/contributors', query_string={'project': code})
+    assert response.status_code == 401
+    response = browser.get(f'/Projects/requirements/{code}')
+    assert response.status_code == 401
+
+
+def test_deleted_login_is_logged_out(author_logins):
+    import users.query as uqry
+    _, authors = author_logins
+    login = authors[0][2]
+    browser = _author_browser(login)
+    uqry.delete(login['id'])
+    response = browser.get('/web/my-work')
+    assert response.headers['Location'].endswith('/web/login')
+
+
+def test_wrong_author_password_is_rejected(author_logins):
+    _, authors = author_logins
+    login = authors[0][2]
+    browser, response = _log_in(login['username'], 'not-the-password')
+    assert response.status_code == 401
+    assert browser.get('/web/my-work').status_code == 302
+
+
+def test_editor_still_sees_everything(client, author_logins):
+    code, _ = author_logins
+    assert client.get('/web/projects').status_code == 200
+    assert client.get(f'/web/projects/{code}/materials').status_code == 200
+    # My work and Change password are only for authors.
+    assert client.get('/web/my-work').headers['Location'].endswith(
+        '/web/projects')
+    assert client.get('/web/change-password').status_code == 302

@@ -1,0 +1,38 @@
+{% extends "web/base.html" %}
+{% block title %}My work{% endblock %}
+{% block content %}
+  <h1>My work</h1>
+  <p class="lead">Hi {{ person.name if person else 'there' }}! These are the projects you're an author on.
+    Click a piece to add or update it.</p>
+  {% if projects %}
+    {% for item in projects %}
+      <section class="panel wide">
+        <h2>{{ item.project.name }}</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Piece</th><th>Needed?</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr>
+            </thead>
+            <tbody>
+              {% for piece in item.pieces %}
+                <tr>
+                  <td>{{ piece.label }}</td>
+                  <td>{{ 'Required' if piece.required else 'Optional' }}</td>
+                  <td>{{ 'Received' if piece.received else 'Pending' }}</td>
+                  <td class="actions">
+                    <a class="button" href="{{ url_for('web.author_piece', code=item.project.code, person_id=session.person_id, piece=piece.type) }}">
+                      {{ 'Update' if piece.received else 'Add' }}
+                    </a>
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    {% endfor %}
+  {% else %}
+    <p class="empty">You're not an author on any edited volume or journal issue yet.</p>
+  {% endif %}
+  <p><a href="{{ url_for('web.change_password') }}">Change my password</a></p>
+{% endblock %}
