@@ -9,7 +9,7 @@ delete it.
 The pages live under /web so they don't collide with the API's Swagger
 page, which already uses "/".
 """
-from secrets import compare_digest
+import smtplib
 
 from flask import (Blueprint, abort, current_app, flash, redirect,
                    render_template, request, session, url_for)
@@ -19,6 +19,7 @@ from projects import materials, toc
 import projects.person_project as pp
 import projects.people as people
 import projects.query as pqry
+from server import editor_auth
 
 # The edit form's box where the editor types one author per line.
 AUTHORS_FIELD = 'authors'
@@ -59,7 +60,7 @@ def require_login():
     """
     # If no password was set up, lock the pages instead of leaving them
     # open to anyone.
-    if not current_app.config.get('EDITOR_PASSWORD'):
+    if not editor_auth.configured():
         return 'Web interface login is not configured.', 503
 
     # For form submissions, only accept ones that came from our own site,
@@ -68,20 +69,11 @@ def require_login():
     if request.method == 'POST' and not same_site_request():
         return 'Cross-site form submissions are not allowed.', 403
 
-    if request.endpoint != 'web.login' and SESSION_USER not in session:
+    public = {'web.login', 'web.forgot_password', 'web.reset_password'}
+    if request.endpoint not in public and not editor_auth.logged_in():
+        session.clear()
         return redirect(url_for('web.login', next=request.full_path))
     return None
-
-
-def _check_login(username, password):
-    """
-    Whether these match the shared login. compare_digest checks the text
-    in a way that doesn't leak hints about how close a wrong guess was.
-    """
-    return (compare_digest(username.encode(),
-                           current_app.config['EDITOR_USERNAME'].encode())
-            and compare_digest(password.encode(),
-                               current_app.config['EDITOR_PASSWORD'].encode()))
 
 
 def _safe_next():
@@ -100,16 +92,60 @@ def login():
     """Show the login form, and log in when it is submitted."""
     if request.method == 'POST':
         username = request.form.get('username', '')
-        if _check_login(username, request.form.get('password', '')):
+        version = editor_auth.login_version(username, request.form.get('password', ''))
+        if version is not None:
             # Start a fresh session so nothing from before login carries over.
             session.clear()
             session[SESSION_USER] = username
+            session[editor_auth.SESSION_VERSION] = version
             return redirect(_safe_next())
         flash('Wrong username or password.', 'error')
         return render_template('web/login.html', username=username), 401
-    if SESSION_USER in session:
+    if editor_auth.logged_in():
         return redirect(_safe_next())
     return render_template('web/login.html')
+
+
+@web.route('/forgot-password', methods=['GET', 'POST'])
+def forgot_password():
+    if not editor_auth.recovery_configured():
+        return 'Password recovery is not configured. Contact the administrator.', 503
+    if request.method == 'POST':
+        base = current_app.config['EDITOR_RESET_BASE_URL'].rstrip('/')
+        reset_url = base + url_for('web.reset_password',
+                                   token=editor_auth.make_token())
+        try:
+            sent = editor_auth.send_reset_if_due(reset_url)
+        except (OSError, smtplib.SMTPException, ValueError):
+            current_app.logger.exception('Could not send editor password reset email')
+            return 'Could not send the reset email. Please try again later.', 503
+        if not sent:
+            return 'Please wait a minute before requesting another reset email.', 429
+        flash('A password reset link has been sent to the editor email.', 'success')
+        return redirect(url_for('web.login'))
+    return render_template('web/forgot_password.html')
+
+
+@web.route('/reset-password/<token>', methods=['GET', 'POST'])
+def reset_password(token):
+    if not editor_auth.recovery_configured():
+        return 'Password recovery is not configured. Contact the administrator.', 503
+    if not editor_auth.valid_token(token):
+        return render_template('web/reset_password.html', invalid=True), 400
+    if request.method == 'POST':
+        password = request.form.get('password', '')
+        if len(password) < 12 or len(password) > 1024 or not password.strip():
+            flash('Use a password of 12 to 1024 characters.', 'error')
+        elif password != request.form.get('confirm_password', ''):
+            flash('Passwords do not match.', 'error')
+        elif editor_auth.reset_password(token, password):
+            session.clear()
+            flash('Password changed. Log in with your new password.', 'success')
+            return redirect(url_for('web.login'))
+        else:
+            return render_template('web/reset_password.html', invalid=True), 400
+        return render_template('web/reset_password.html', invalid=False), 400
+    return render_template('web/reset_password.html', invalid=False)
 
 
 @web.post('/logout')
@@ -146,6 +182,7 @@ def no_caching(response):
     response.headers['Cache-Control'] = 'no-store'
     response.headers['X-Content-Type-Options'] = 'nosniff'
     response.headers['X-Frame-Options'] = 'DENY'
+    response.headers['Referrer-Policy'] = 'no-referrer'
     return response
 
 

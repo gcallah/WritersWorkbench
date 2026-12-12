@@ -10,9 +10,8 @@
     <input id="password" name="password" type="password"
            autocomplete="current-password" required>
     <button class="primary" type="submit">Log in</button>
-    {# Placeholders: sign-up (#52) and forgot password (#53) come later. #}
     <div class="actions login-extras">
-      <button type="button">Forgot password?</button>
+      <a href="{{ url_for('web.forgot_password') }}">Forgot password?</a>
       <button type="button">Register</button>
     </div>
   </form>

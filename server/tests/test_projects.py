@@ -340,7 +340,7 @@ def test_editor_rejects_unsupported_or_missing_document(editor_client,
 def test_editor_requires_authentication(editor_client, url):
     response = editor_client.get(url, headers={'Authorization': ''})
     assert response.status_code == 401
-    assert 'Basic' in response.headers['WWW-Authenticate']
+    assert 'WWW-Authenticate' not in response.headers
     assert response.headers['Cache-Control'] == 'no-store'
 
 

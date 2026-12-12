@@ -44,11 +44,35 @@ export OUR_NAME=WritersWorkbench
 python -m flask --app server.endpoints run --host 127.0.0.1 --port 8001
 ```
 
-Open `http://127.0.0.1:8001/web/projects` and enter the configured username and password
-in the browser's authentication prompt. Editor access is disabled unless
-`WRITERS_EDITOR_PASSWORD` is set. These credentials are separate from the
+Open `http://127.0.0.1:8001/web/projects` and enter the configured username and
+password on the login page. Editor access is disabled without a configured
+password or saved reset password. These credentials are separate from the
 starter API's user accounts. Use HTTPS and a production WSGI server for any
 non-local deployment; the Flask development server is only for local use.
+
+### Editor password recovery
+
+The login page's **Forgot password?** sends a one-hour, single-use reset link
+to the shared editor's configured email address. Configure all of these
+environment variables before starting the server:
+
+- `WRITERS_SECRET_KEY`: a long, random, persistent Flask signing secret.
+- `WRITERS_EDITOR_RESET_EMAIL`: the editor's recovery email address.
+- `WRITERS_EDITOR_RESET_BASE_URL`: the public site origin, e.g.
+  `https://workbench.example.com` (HTTP is allowed only for localhost).
+- `SMTP_SERV_HOST`, `SMTP_USER_NAME`, `PW_RESET_SENDER_PW`, and
+  `PW_RESET_SENDER`: SMTP host, login, password, and sender address. SMTP uses
+  STARTTLS on port 587.
+
+Recovery is disabled until all settings are present. After a reset, the new
+password is stored as a hash in `instance/editor_password_hash`, overriding
+`WRITERS_EDITOR_PASSWORD` on subsequent starts. Set
+`WRITERS_EDITOR_PASSWORD_FILE` to put that file on persistent storage;
+restrict access to it and back it up. To restore the environment-configured
+password, stop the server and remove the saved hash file. Resetting the
+password invalidates existing login sessions and reset links. Protect reset
+links in email and access logs, and use HTTPS outside localhost. Recovery and
+its email cooldown are intended for the existing single-process deployment.
 
 Set `WRITERS_DATA_DIR` to a writable persistent directory if needed. By default,
 data lives in Flask's ignored `instance/contributors` directory. Each contributor
@@ -62,6 +86,8 @@ Authenticated JSON endpoints are `GET/POST /api/contributors` and
 `submission`. Creation accepts `{"name": "Author name"}`; piece saving accepts
 `{"text": "Piece text"}` and returns the updated contributor record. Browser
 writes must be same-origin. Failed saves keep the browser draft available.
+API clients may still send HTTP Basic credentials; unauthenticated API responses
+do not request a browser login popup.
 
 ## Edited-volume projects (issue #5)
 

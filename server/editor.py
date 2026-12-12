@@ -1,13 +1,13 @@
 """Authenticated contributor editor and JSON endpoints."""
-from secrets import compare_digest
 from pathlib import Path
 
-from flask import Blueprint, current_app, jsonify, request, session
+from flask import Blueprint, current_app, jsonify, request
 from werkzeug.exceptions import HTTPException
 
 from projects import chapters, toc
 from server.project_handler import ContributorStore, ProjectContributorStore
-from server.web import SESSION_USER, same_site_request
+from server import editor_auth
+from server.web import same_site_request
 
 
 editor = Blueprint('editor', __name__, template_folder='templates')
@@ -36,26 +36,20 @@ def editor_login_problem():
     if everything is fine. Used by the contributor endpoints here and by
     the requirements endpoint in the Projects API.
     """
-    password = current_app.config.get('EDITOR_PASSWORD')
-    if not password:
+    if not editor_auth.configured():
         return jsonify(error='Editor access is not configured.'), 503
     auth = request.authorization
-    username = current_app.config['EDITOR_USERNAME']
     # Someone logged in through the web login page (the contributor
     # page's scripts call these endpoints) doesn't need Basic Auth too.
-    if SESSION_USER in session:
+    if editor_auth.logged_in():
         pass
     elif (auth is None or auth.type != 'basic'
-            or not compare_digest((auth.username or '').encode(),
-                                  username.encode())
-            or not compare_digest((auth.password or '').encode(),
-                                  password.encode())):
+            or not editor_auth.check_login(auth.username or '',
+                                           auth.password or '')):
         if auth is not None and auth.type == 'basic':
             # A rejected credential should show an error, not another popup.
             return jsonify(error='Invalid username or password.'), 403
-        return (jsonify(error='Editor authentication required.'), 401,
-                {'WWW-Authenticate': 'Basic realm="Writer\'s Workbench", '
-                                     'charset="UTF-8"'})
+        return jsonify(error='Editor authentication required. Log in at /web/login.'), 401
     if request.method in ('POST', 'PUT'):
         # Same check as the web pages, so saving also works behind a
         # proxy like GitHub Codespaces.

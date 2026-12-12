@@ -1,17 +1,22 @@
 """Tests for the projects web interface (issue #4)."""
 from base64 import b64encode
 from io import BytesIO
+from pathlib import Path
 import zipfile
 from uuid import uuid4
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
+from urllib.parse import urlsplit
 
 import pytest
+from flask import session
+from werkzeug.security import generate_password_hash
 
 from projects import materials, toc
 import projects.person_project as pp
 import projects.people as people
 import projects.query as pqry
 from server.endpoints import app
+from server import editor_auth
 
 USERNAME = 'editor'
 PASSWORD = 'test-password'
@@ -56,6 +61,24 @@ def test_command_line_rejects_empty_password(monkeypatch):
     with pytest.raises(SystemExit) as error:
         cli.main([])
     assert error.value.code == 2
+
+
+def test_command_line_uses_saved_reset_password(monkeypatch, tmp_path):
+    from server import __main__ as cli
+
+    monkeypatch.delenv('WRITERS_EDITOR_PASSWORD', raising=False)
+    monkeypatch.setenv('SQLITE_LOC', str(tmp_path))
+    monkeypatch.setitem(app.config, 'EDITOR_USERNAME', USERNAME)
+    monkeypatch.setitem(app.config, 'EDITOR_PASSWORD', PASSWORD)
+    Path(app.config['EDITOR_PASSWORD_FILE']).write_text(
+        generate_password_hash('a-reset-password'), encoding='utf-8')
+    password_prompt = Mock()
+    monkeypatch.setattr(cli, 'getpass', password_prompt)
+    monkeypatch.setattr(app, 'run', Mock())
+    cli.main([])
+    password_prompt.assert_not_called()
+    with app.app_context():
+        assert editor_auth.check_login(USERNAME, 'a-reset-password')
 
 
 @pytest.mark.parametrize('port', ['0', '65536', 'not-a-port'])
@@ -148,6 +171,116 @@ def test_cross_site_login_rejected(anon):
                          headers={'Sec-Fetch-Site': 'cross-site'},
                          data={'username': USERNAME, 'password': PASSWORD})
     assert response.status_code == 403
+
+
+@pytest.fixture
+def recovery(monkeypatch, anon):
+    for key, value in {
+        'EDITOR_RESET_STABLE_SECRET': True,
+        'EDITOR_RESET_EMAIL': 'editor@example.test',
+        'EDITOR_RESET_BASE_URL': 'https://workbench.example.test',
+        'EDITOR_SMTP_HOST': 'smtp.example.test',
+        'EDITOR_SMTP_USER': 'sender',
+        'EDITOR_SMTP_PASSWORD': 'secret',
+        'EDITOR_SMTP_SENDER': 'sender@example.test',
+    }.items():
+        monkeypatch.setitem(app.config, key, value)
+    monkeypatch.delitem(app.extensions, 'editor_reset_last_sent', raising=False)
+    send = Mock()
+    monkeypatch.setattr(editor_auth, 'send_reset_email', send)
+    return anon, send
+
+
+def test_reset_password_round_trip_and_revokes_sessions(recovery):
+    client, send = recovery
+    other = app.test_client()
+    assert other.post('/web/login', data={'username': USERNAME,
+                                           'password': PASSWORD}).status_code == 302
+    assert client.get('/web/forgot-password').status_code == 200
+    assert client.post('/web/forgot-password').status_code == 302
+    reset_url = urlsplit(send.call_args.args[0])
+    assert reset_url.netloc == 'workbench.example.test'
+    assert client.get(reset_url.path).status_code == 200
+    assert client.post(reset_url.path, data={'password': 'short',
+                                           'confirm_password': 'short'}).status_code == 400
+    assert client.post(reset_url.path, data={'password': 'long-enough-password',
+                                           'confirm_password': 'different'}).status_code == 400
+    assert client.post(reset_url.path, data={'password': 'long-enough-password',
+                                           'confirm_password': 'long-enough-password'}).status_code == 302
+    assert client.post(reset_url.path, data={'password': 'another-password',
+                                           'confirm_password': 'another-password'}).status_code == 400
+    assert other.get('/web/').status_code == 302
+    assert client.post('/web/login', data={'username': USERNAME,
+                                           'password': PASSWORD}).status_code == 401
+    assert client.post('/web/login', data={'username': USERNAME,
+                                           'password': 'long-enough-password'}).status_code == 302
+    assert client.get('/api/contributors').status_code == 200
+    with app.app_context():
+        assert editor_auth.check_login(USERNAME, 'long-enough-password')
+        assert not editor_auth.check_login(USERNAME, PASSWORD)
+    assert 'long-enough-password' not in Path(
+        app.config['EDITOR_PASSWORD_FILE']).read_text(encoding='utf-8')
+    basic = app.test_client()
+    assert basic.get('/api/contributors', headers={
+        'Authorization': _basic_auth(password=PASSWORD)}).status_code == 403
+    assert basic.get('/api/contributors', headers={
+        'Authorization': _basic_auth(password='long-enough-password')}).status_code == 200
+
+
+def test_reset_expiry_and_missing_configuration(recovery, monkeypatch):
+    client, send = recovery
+    assert client.post('/web/forgot-password').status_code == 302
+    path = urlsplit(send.call_args.args[0]).path
+    assert client.get(path + 'tampered').status_code == 400
+    monkeypatch.setattr(editor_auth, 'RESET_TTL', -1)
+    assert client.get(path).status_code == 400
+    monkeypatch.setitem(app.config, 'EDITOR_RESET_STABLE_SECRET', False)
+    assert client.get('/web/forgot-password').status_code == 503
+
+
+def test_reset_email_failure_and_cooldown(recovery):
+    client, send = recovery
+    send.side_effect = OSError('mail unavailable')
+    assert client.post('/web/forgot-password').status_code == 503
+    send.side_effect = None
+    assert client.post('/web/forgot-password').status_code == 302
+    assert client.post('/web/forgot-password').status_code == 429
+    assert send.call_count == 2
+    assert client.post('/web/forgot-password',
+                       headers={'Sec-Fetch-Site': 'cross-site'}).status_code == 403
+
+
+def test_reset_email_uses_tls_and_configured_recipient(monkeypatch):
+    for key, value in {
+        'EDITOR_RESET_EMAIL': 'editor@example.test',
+        'EDITOR_SMTP_HOST': 'smtp.example.test',
+        'EDITOR_SMTP_USER': 'sender',
+        'EDITOR_SMTP_PASSWORD': 'secret',
+        'EDITOR_SMTP_SENDER': 'sender@example.test',
+    }.items():
+        monkeypatch.setitem(app.config, key, value)
+    smtp = MagicMock()
+    connection = smtp.return_value.__enter__.return_value
+    monkeypatch.setattr(editor_auth.smtplib, 'SMTP', smtp)
+    with app.app_context():
+        editor_auth.send_reset_email('https://workbench.example.test/reset')
+    smtp.assert_called_once_with('smtp.example.test', 587, timeout=15)
+    connection.starttls.assert_called_once()
+    connection.login.assert_called_once_with('sender', 'secret')
+    message = connection.send_message.call_args.args[0]
+    assert message['To'] == 'editor@example.test'
+    assert 'https://workbench.example.test/reset' in message.get_content()
+
+
+def test_login_does_not_inherit_a_concurrent_password_reset(monkeypatch):
+    with app.test_request_context():
+        monkeypatch.setitem(app.config, 'EDITOR_USERNAME', USERNAME)
+        monkeypatch.setattr(editor_auth, '_credential', Mock(side_effect=[
+            (PASSWORD, False), ('new-password', False)]))
+        version = editor_auth.login_version(USERNAME, PASSWORD)
+        session['user'] = USERNAME
+        session[editor_auth.SESSION_VERSION] = version
+        assert not editor_auth.logged_in()
 
 
 def test_locked_when_no_password_configured(client):

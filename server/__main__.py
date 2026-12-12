@@ -15,16 +15,6 @@ def main(argv=None):
     if not 1 <= args.port <= 65535:
         parser.error('--port must be between 1 and 65535')
 
-    password = os.getenv('WRITERS_EDITOR_PASSWORD')
-    if not password:
-        try:
-            password = getpass('Choose an editor password: ')
-        except (EOFError, KeyboardInterrupt):
-            parser.error('Set WRITERS_EDITOR_PASSWORD or enter a password')
-        if not password.strip():
-            parser.error('Editor password must not be empty')
-        os.environ['WRITERS_EDITOR_PASSWORD'] = password
-
     root = Path(__file__).resolve().parents[1]
     os.environ.setdefault('DATABASE', 'sqlite')
     os.environ.setdefault('SQLITE_LOC', str(root / 'database'))
@@ -34,6 +24,20 @@ def main(argv=None):
         Path(os.environ['SQLITE_LOC']).mkdir(parents=True, exist_ok=True)
 
     from server.endpoints import app
+    from server.editor_auth import configured
+
+    password = os.getenv('WRITERS_EDITOR_PASSWORD')
+    with app.app_context():
+        has_saved_password = configured() and Path(
+            app.config['EDITOR_PASSWORD_FILE']).is_file()
+    if not password and not has_saved_password:
+        try:
+            password = getpass('Choose an editor password: ')
+        except (EOFError, KeyboardInterrupt):
+            parser.error('Set WRITERS_EDITOR_PASSWORD or enter a password')
+        if not password.strip():
+            parser.error('Editor password must not be empty')
+        os.environ['WRITERS_EDITOR_PASSWORD'] = password
 
     app.config.update(
         EDITOR_USERNAME=os.environ['WRITERS_EDITOR_USERNAME'],
