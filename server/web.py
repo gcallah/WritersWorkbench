@@ -92,7 +92,8 @@ def login():
     """Show the login form, and log in when it is submitted."""
     if request.method == 'POST':
         username = request.form.get('username', '')
-        version = editor_auth.login_version(username, request.form.get('password', ''))
+        version = editor_auth.login_version(
+            username, request.form.get('password', ''))
         if version is not None:
             # Start a fresh session so nothing from before login carries over.
             session.clear()
@@ -109,7 +110,8 @@ def login():
 @web.route('/forgot-password', methods=['GET', 'POST'])
 def forgot_password():
     if not editor_auth.recovery_configured():
-        return 'Password recovery is not configured. Contact the administrator.', 503
+        return ('Password recovery is not configured. '
+                'Contact the administrator.'), 503
     if request.method == 'POST':
         base = current_app.config['EDITOR_RESET_BASE_URL'].rstrip('/')
         reset_url = base + url_for('web.reset_password',
@@ -117,11 +119,15 @@ def forgot_password():
         try:
             sent = editor_auth.send_reset_if_due(reset_url)
         except (OSError, smtplib.SMTPException, ValueError):
-            current_app.logger.exception('Could not send editor password reset email')
-            return 'Could not send the reset email. Please try again later.', 503
+            current_app.logger.exception(
+                'Could not send editor password reset email')
+            return ('Could not send the reset email. '
+                    'Please try again later.'), 503
         if not sent:
-            return 'Please wait a minute before requesting another reset email.', 429
-        flash('A password reset link has been sent to the editor email.', 'success')
+            return ('Please wait a minute before requesting '
+                    'another reset email.'), 429
+        flash('A password reset link has been sent to the editor email.',
+              'success')
         return redirect(url_for('web.login'))
     return render_template('web/forgot_password.html')
 
@@ -129,7 +135,8 @@ def forgot_password():
 @web.route('/reset-password/<token>', methods=['GET', 'POST'])
 def reset_password(token):
     if not editor_auth.recovery_configured():
-        return 'Password recovery is not configured. Contact the administrator.', 503
+        return ('Password recovery is not configured. '
+                'Contact the administrator.'), 503
     if not editor_auth.valid_token(token):
         return render_template('web/reset_password.html', invalid=True), 400
     if request.method == 'POST':
@@ -140,10 +147,12 @@ def reset_password(token):
             flash('Passwords do not match.', 'error')
         elif editor_auth.reset_password(token, password):
             session.clear()
-            flash('Password changed. Log in with your new password.', 'success')
+            flash('Password changed. Log in with your new password.',
+                  'success')
             return redirect(url_for('web.login'))
         else:
-            return render_template('web/reset_password.html', invalid=True), 400
+            return render_template('web/reset_password.html',
+                                   invalid=True), 400
         return render_template('web/reset_password.html', invalid=False), 400
     return render_template('web/reset_password.html', invalid=False)
 

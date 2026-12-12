@@ -42,8 +42,9 @@ def login_version(username, password):
         return None
     valid_username = hmac.compare_digest(
         username.encode(), current_app.config['EDITOR_USERNAME'].encode())
-    valid_password = (check_password_hash(credential, password) if hashed else
-                      hmac.compare_digest(password.encode(), credential.encode()))
+    valid_password = (
+        check_password_hash(credential, password) if hashed else
+        hmac.compare_digest(password.encode(), credential.encode()))
     if valid_username and valid_password:
         return _credential_version(credential, hashed)
     return None
@@ -98,8 +99,9 @@ def reset_password(token, password):
         password_hash = generate_password_hash(password)
         name = None
         try:
-            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8',
-                                             dir=path.parent, delete=False) as f:
+            with tempfile.NamedTemporaryFile(
+                    mode='w', encoding='utf-8',
+                    dir=path.parent, delete=False) as f:
                 name = f.name
                 f.write(password_hash)
             os.replace(name, path)

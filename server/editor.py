@@ -49,7 +49,8 @@ def editor_login_problem():
         if auth is not None and auth.type == 'basic':
             # A rejected credential should show an error, not another popup.
             return jsonify(error='Invalid username or password.'), 403
-        return jsonify(error='Editor authentication required. Log in at /web/login.'), 401
+        return jsonify(error='Editor authentication required. '
+                             'Log in at /web/login.'), 401
     if request.method in ('POST', 'PUT'):
         # Same check as the web pages, so saving also works behind a
         # proxy like GitHub Codespaces.
